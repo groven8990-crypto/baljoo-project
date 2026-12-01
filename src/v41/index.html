@@ -8,49 +8,82 @@
 /* ═══ v4.1 분리 모드 ═══════════════════════════════════════════════════════════
    v4.1은 2.2·3.1과 같은 사이트(같은 브라우저 저장소·같은 클라우드)에 있어서, 그대로 두면
    여기서 바꾼 단가·코드·기록이 담당자 화면에도 반영됨. 그래서 v4.1에서는:
-   1) 브라우저 저장소(localStorage·IndexedDB)를 'v41::' 칸으로 따로 씀
-      — 처음 열 때 한 번만 기존 데이터를 복사해 와서 시작 (원본은 건드리지 않음)
-   2) 클라우드(Supabase)·구글 시트·드라이브·지메일 발송 등 '쓰기'는 모두 막음 (읽기만 허용)
-   3) 클라우드에서 새로 받아오기(동기화 읽기)도 처음 복사할 때만 — 그 뒤엔 v4.1에서 고친 값이
-      다시 덮어써지지 않게 함 (화면 위 [공유 데이터 다시 가져오기]로 수동 갱신)
+   1) 브라우저 저장소: 원본(localStorage)은 읽기만 하고, v4.1에서 바꾼 값만 따로 보관
+      (이 탭 = sessionStorage, 오래 보관 = IndexedDB 'v41_overlay'). 원본 저장 공간을 쓰지 않음
+      — 원본이 이미 거의 꽉 차 있어서(약 400만 자) 통째로 복사하면 담당자 데이터 저장이 막힐 수 있음
+   2) IndexedDB 도 이름을 v41_… 로 따로
+   3) 클라우드(Supabase)·구글 시트·드라이브·지메일 발송 등 '쓰기'는 모두 막음 (읽기만 허용)
+   4) 클라우드 동기화 읽기는 v4.1 처음 열 때 한 번만 — 그 뒤엔 v4.1에서 고친 값이 덮어써지지 않게
+      (아래 막대의 [v4.1 수정값 지우기]로 처음 상태로 되돌림)
    ═════════════════════════════════════════════════════════════════════════════ */
 (function () {
-  var NS = 'v41::';
-  var real = window.localStorage;
-  var SEED = NS + '__seeded_at';
-  function own(k) { return String(k).indexOf(NS) === 0; }
-  function seed(force) {
-    var keys = [];
-    for (var i = 0; i < real.length; i++) { var k = real.key(i); if (k && !own(k) && !/^v\d+::/.test(k)) keys.push(k); }
-    if (force) {   // 다시 가져오기: v4.1 칸을 비우고 원본에서 새로 복사
-      var mine = [];
-      for (var j = 0; j < real.length; j++) { var m = real.key(j); if (m && own(m)) mine.push(m); }
-      mine.forEach(function (m) { real.removeItem(m); });
-    }
-    keys.forEach(function (k) { try { real.setItem(NS + k, real.getItem(k)); } catch (e) {} });
-    real.setItem(SEED, new Date().toISOString());
+  var real = window.localStorage, ss = window.sessionStorage;
+  var P = 'v41::', DEL = '\u0000v41del', READY = P + '__ready', FLAG = 'v41::__has_overlay';
+  var idbF = window.indexedDB, idbOpen = idbF.open.bind(idbF), idbDel = idbF.deleteDatabase.bind(idbF);
+  var booting = false;
+  function db(cb) {
+    var q = idbOpen('v41_overlay', 1);
+    q.onupgradeneeded = function () { q.result.createObjectStore('kv'); };
+    q.onsuccess = function () { cb(q.result); };
+    q.onerror = function () { cb(null); };
   }
-  if (!real.getItem(SEED)) seed(false);
-  window.__v41FirstRun = !sessionStorage.getItem('v41_pulled_once') && !real.getItem(NS + '__cloud_pulled');
+  function persist(k, v) {   // v === null → 지움 표시(원본 값 숨김)
+    db(function (d) {
+      if (!d) return;
+      try { var tx = d.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v === null ? DEL : v, k); tx.oncomplete = function () { d.close(); }; } catch (e) {}
+    });
+    try { if (!real.getItem(FLAG)) real.setItem(FLAG, '1'); } catch (e) {}
+  }
+  // 이 탭에 아직 v4.1 수정값을 안 불러왔으면: IndexedDB → sessionStorage 로 옮긴 뒤 새로고침 (한 번)
+  if (!ss.getItem(READY)) {
+    if (real.getItem(FLAG)) {
+      booting = true;
+      document.write('<div style="font:16px sans-serif;padding:40px;color:#5b21b6">v4.1 저장값 불러오는 중…</div>');
+      db(function (d) {
+        if (!d) { ss.setItem(READY, '1'); location.reload(); return; }
+        var tx = d.transaction('kv', 'readonly'), st = tx.objectStore('kv'), cur = st.openCursor();
+        cur.onsuccess = function () {
+          var c = cur.result;
+          if (c) { try { ss.setItem(P + c.key, c.value); } catch (e) {} c.continue(); }
+          else { ss.setItem(READY, '1'); d.close(); location.reload(); }
+        };
+        cur.onerror = function () { ss.setItem(READY, '1'); location.reload(); };
+      });
+    } else {
+      ss.setItem(READY, '1');
+    }
+  }
+  window.__v41Booting = booting;
+  function ovHas(k) { return ss.getItem(P + k) !== null; }
+  function ovKeys() { var a = []; for (var i = 0; i < ss.length; i++) { var k = ss.key(i); if (k && k.indexOf(P) === 0 && k !== READY && ss.getItem(k) !== DEL) a.push(k.slice(P.length)); } return a; }
+  function allKeys() {
+    var seen = {}, a = [];
+    for (var i = 0; i < real.length; i++) { var k = real.key(i); if (k && k !== FLAG && k.indexOf('v41::') !== 0 && !seen[k]) { if (ss.getItem(P + k) === DEL) continue; seen[k] = 1; a.push(k); } }
+    ovKeys().forEach(function (k) { if (!seen[k]) { seen[k] = 1; a.push(k); } });
+    return a;
+  }
   var store = {
-    getItem: function (k) { return real.getItem(NS + k); },
-    setItem: function (k, v) { real.setItem(NS + k, String(v)); },
-    removeItem: function (k) { real.removeItem(NS + k); },
-    clear: function () { var a = []; for (var i = 0; i < real.length; i++) { var k = real.key(i); if (own(k) && k !== SEED) a.push(k); } a.forEach(function (k) { real.removeItem(k); }); },
-    key: function (n) { var a = []; for (var i = 0; i < real.length; i++) { var k = real.key(i); if (own(k) && k !== SEED && k !== NS + '__cloud_pulled') a.push(k.slice(NS.length)); } return a[n] == null ? null : a[n]; }
+    getItem: function (k) { k = String(k); var v = ss.getItem(P + k); if (v !== null) return v === DEL ? null : v; return real.getItem(k); },
+    setItem: function (k, v) { if (booting) return; k = String(k); v = String(v); ss.setItem(P + k, v); persist(k, v); },
+    removeItem: function (k) { if (booting) return; k = String(k); ss.setItem(P + k, DEL); persist(k, null); },
+    clear: function () { if (booting) return; allKeys().forEach(function (k) { store.removeItem(k); }); },
+    key: function (n) { var a = allKeys(); return a[n] == null ? null : a[n]; }
   };
-  Object.defineProperty(store, 'length', { get: function () { var c = 0; for (var i = 0; i < real.length; i++) { var k = real.key(i); if (own(k) && k !== SEED && k !== NS + '__cloud_pulled') c++; } return c; } });
+  Object.defineProperty(store, 'length', { get: function () { return allKeys().length; } });
   Object.defineProperty(window, 'localStorage', { configurable: true, get: function () { return store; } });
-  window.__v41Reseed = function () {
-    if (!confirm('2.2/3.1 쪽 현재 데이터를 다시 복사해 올까요?\nv4.1에서만 바꾼 값(단가·코드·기록)은 사라집니다.')) return;
-    seed(true); real.removeItem(NS + '__cloud_pulled'); location.reload();
+  window.__v41Reset = function () {
+    if (!confirm('v4.1에서 바꾼 값(단가·코드·기록 등)을 모두 지우고 지금의 2.2/3.1 데이터로 다시 시작할까요?')) return;
+    var a = []; for (var i = 0; i < ss.length; i++) { var k = ss.key(i); if (k && k.indexOf(P) === 0) a.push(k); }
+    a.forEach(function (k) { ss.removeItem(k); });
+    try { real.removeItem(FLAG); } catch (e) {}
+    var q = idbDel('v41_overlay'); q.onsuccess = q.onerror = q.onblocked = function () { location.reload(); };
   };
+  window.__v41ChangedKeys = ovKeys;
 
-  // IndexedDB 도 이름을 따로
+  // IndexedDB 도 이름을 따로 (v41_overlay 는 위에서 원래 함수로 직접 씀)
   try {
-    var idb = window.indexedDB, o = idb.open.bind(idb), d = idb.deleteDatabase.bind(idb);
-    idb.open = function (name, ver) { return ver === undefined ? o('v41_' + name) : o('v41_' + name, ver); };
-    idb.deleteDatabase = function (name) { return d('v41_' + name); };
+    idbF.open = function (name, ver) { return ver === undefined ? idbOpen('v41_' + name) : idbOpen('v41_' + name, ver); };
+    idbF.deleteDatabase = function (name) { return idbDel('v41_' + name); };
   } catch (e) {}
 
   // 바깥으로 쓰는 요청 막기 (읽기만 허용)
@@ -74,7 +107,7 @@
       if (url.indexOf(SB + '/functions/v1/') === 0) { note('서버 함수 ' + url.split('/functions/v1/')[1].split('?')[0]); return fake({ ok: false, v41: 'blocked' }); }
       if (write && url.indexOf(SB + '/auth/v1/') !== 0) { note(method + ' ' + url.replace(SB, '').split('?')[0]); return fake([] , 201); }
       // 클라우드 동기화 읽기: 처음 한 번만 (그 뒤엔 v4.1 값 유지)
-      if (!write && /\/rest\/v1\/(kv_store|codes|opt_maps)/.test(url) && real.getItem(NS + '__cloud_pulled')) { return fake([]); }
+      if (!write && /\/rest\/v1\/(kv_store|codes|opt_maps)/.test(url) && store.getItem('__v41_cloud_pulled')) { return fake([]); }
       return of(input, init);
     }
     if (write && /googleapis\.com/.test(url)) { note(method + ' ' + url.split('?')[0]); return fake({ id: 'v41-blocked' }); }
@@ -87,12 +120,13 @@
 
   // 첫 동기화 읽기가 끝나면 표시 (그 뒤 읽기는 막힘)
   window.addEventListener('load', function () {
-    setTimeout(function () { real.setItem(NS + '__cloud_pulled', new Date().toISOString()); }, 20000);
+    if (booting) return;
+    setTimeout(function () { if (!booting && !store.getItem('__v41_cloud_pulled')) store.setItem('__v41_cloud_pulled', new Date().toISOString()); }, 20000);
     var bar = document.createElement('div');
     bar.id = 'v41Bar';
     bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#5b21b6;color:#fff;font:12px/1.4 sans-serif;padding:5px 12px;display:flex;gap:12px;align-items:center;justify-content:center';
     bar.innerHTML = '<b>v4.1 분리 모드</b><span>이 화면의 저장·수정은 v4.1에만 남고 2.2/3.1·클라우드·메일·시트에는 반영되지 않음 (막은 요청 <b id="v41BlockCount">' + blocked.length + '</b>건)</span>' +
-      '<button style="font-size:12px;padding:1px 8px;border-radius:4px;border:0;cursor:pointer" onclick="__v41Reseed()">공유 데이터 다시 가져오기</button>';
+      '<button style="font-size:12px;padding:1px 8px;border-radius:4px;border:0;cursor:pointer" onclick="__v41Reset()">v4.1 수정값 지우기</button>';
     document.body.appendChild(bar);
   });
 })();
