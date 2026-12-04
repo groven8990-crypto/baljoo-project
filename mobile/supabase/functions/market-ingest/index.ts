@@ -57,8 +57,13 @@ Deno.serve(async (req) => {
       const { error } = await db.from("channel_accounts").upsert(rows, { onConflict: "id", ignoreDuplicates: true });
       if (error) return Response.json({ error: error.message }, { status: 500 });
     }
-    const { data } = await db.from("channel_accounts").select("id, last_synced_at").in("id", rows.map((r) => r.id));
-    return Response.json(Object.fromEntries((data ?? []).map((r) => [r.id, r.last_synced_at])));
+    const [{ data }, { count }] = await Promise.all([
+      db.from("channel_accounts").select("id, last_synced_at").in("id", rows.map((r) => r.id)),
+      db.from("rg_stock_requests").select("id", { count: "exact", head: true }).is("done_at", null),
+    ]);
+    const out: Record<string, unknown> = Object.fromEntries((data ?? []).map((r) => [r.id, r.last_synced_at]));
+    if (count) out._stock_now = true; // "지금 재고 보기" 요청이 남아 있음
+    return Response.json(out);
   }
 
   const { data: account } = await db.from("channel_accounts").select("*").eq("id", String(b.account_id ?? "")).maybeSingle();
@@ -70,8 +75,18 @@ Deno.serve(async (req) => {
   }
 
   if (b.action === "stock") {
+    // 요청은 성공 · 실패와 상관없이 처리 완료로 (실패가 계속돼도 5분마다 재시도하지 않게)
+    await db.from("rg_stock_requests").update({ done_at: new Date().toISOString() }).is("done_at", null);
+    if (b.error) {
+      console.error("stock error", account.id, String(b.error).slice(0, 500));
+      return Response.json({ ok: true });
+    }
     const rows = (Array.isArray(b.stock) ? b.stock : []).slice(0, 50) as Record<string, unknown>[];
     if (!rows.length) return Response.json({ pushed: 0 });
+    await db.from("rg_stock").upsert(rows.map((r) => ({
+      vendor_item_id: String(r.vendorItemId), account_id: account.id, name: str(r.name, 200),
+      qty: Math.round(Number(r.qty) || 0), sold30: Math.round(Number(r.sold30) || 0), updated_at: new Date().toISOString(),
+    })), { onConflict: "vendor_item_id" });
     return Response.json({ pushed: await pushToMembers(db, "stock", stockMessage(account.store_name, rows)) });
   }
 
