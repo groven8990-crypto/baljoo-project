@@ -1,7 +1,7 @@
 // 오라클 무료 서버(고정 IP)에서 5분마다 실행: 쿠팡 · 네이버 새 주문을 조회해 발주 알리미 서버로 보냅니다.
 // 저장 · 중복 제거 · 폰 알림은 서버(market-ingest)가 합니다.
 // 설정: /etc/baljoo/accounts.json (계정 목록), /etc/baljoo/env (연동 키 · 쇼핑몰 키, systemd 가 환경변수로 넣어 줌)
-import { fetchCoupang } from "./shared/coupang.ts";
+import { fetchCoupang, fetchRgStock } from "./shared/coupang.ts";
 import { fetchNaver, naverDiag } from "./shared/naver.ts";
 import { Adapter, ChannelAccount, secret } from "./shared/types.ts";
 
@@ -41,6 +41,19 @@ for (const a of accounts) {
     const msg = (e as Error).message;
     console.log(`⚠️ ${a.id}: ${msg}`);
     await ingest({ action: "error", account_id: a.id, error: msg }).catch(() => {});
+  }
+  // 로켓그로스 마그네슘 재고: 매일 오전 9시 · 오후 5시(한국 시간) 회차에만 폰으로 보냄
+  const kst = new Date(now.getTime() + 9 * 3600_000);
+  if (a.platform === "coupang" && [9, 17].includes(kst.getUTCHours()) && kst.getUTCMinutes() < 5) {
+    try {
+      const stock = await fetchRgStock(account, "마그네슘");
+      if (stock.length) {
+        const r = await ingest({ action: "stock", account_id: a.id, stock });
+        console.log(`📦 ${a.id}: 로켓그로스 마그네슘 ${stock.length}개 옵션 · 알림 ${r.pushed}명`);
+      }
+    } catch (e) {
+      console.log(`⚠️ ${a.id} 재고: ${(e as Error).message}`);
+    }
   }
   // 네이버는 매시 정각 회차에만 진단 정보를 같이 보냄 (주문이 0건으로만 잡히는 원인 확인용)
   if (a.platform === "naver" && now.getUTCMinutes() < 5) {

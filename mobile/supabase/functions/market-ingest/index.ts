@@ -3,9 +3,11 @@
 // 헤더 x-sync-key 가 연동 키(BALJOO_SYNC_KEY)와 같아야 합니다.
 //   { action: "state", accounts: [{ id, platform, store_name, business }] } → 계정을 등록하고 { id: last_synced_at } 반환
 //   { action: "orders", account_id, orders: NormalizedOrder[] }            → 저장 + 새 주문 알림
+//   { action: "stock", account_id, stock: RgStock[] }                     → 로켓그로스 재고 알림 (하루 2번)
 //   { action: "error", account_id, error }                                 → 조회 실패 기록 (설정 화면 표시용)
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
-import { saveOrders } from "../_shared/ingest.ts";
+import { saveOrders, stockMessage } from "../_shared/ingest.ts";
+import { pushToMembers } from "../_shared/push.ts";
 import { ChannelAccount, maskName, NormalizedOrder, regionOf, secret, syncKey } from "../_shared/types.ts";
 
 const PLATFORMS = ["coupang", "naver", "11st", "esm"];
@@ -65,6 +67,12 @@ Deno.serve(async (req) => {
   if (b.action === "error") {
     await db.from("channel_accounts").update({ last_error: String(b.error ?? "").slice(0, 500) }).eq("id", account.id);
     return Response.json({ ok: true });
+  }
+
+  if (b.action === "stock") {
+    const rows = (Array.isArray(b.stock) ? b.stock : []).slice(0, 50) as Record<string, unknown>[];
+    if (!rows.length) return Response.json({ pushed: 0 });
+    return Response.json({ pushed: await pushToMembers(db, "stock", stockMessage(account.store_name, rows)) });
   }
 
   if (b.action === "diag") {
