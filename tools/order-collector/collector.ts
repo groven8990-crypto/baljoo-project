@@ -2,7 +2,7 @@
 // 저장 · 중복 제거 · 폰 알림은 서버(market-ingest)가 합니다.
 // 설정: /etc/baljoo/accounts.json (계정 목록), /etc/baljoo/env (연동 키 · 쇼핑몰 키, systemd 가 환경변수로 넣어 줌)
 import { fetchCoupang, fetchRgStock } from "./shared/coupang.ts";
-import { fetchNaver, naverDiag } from "./shared/naver.ts";
+import { fetchNaver } from "./shared/naver.ts";
 import { Adapter, ChannelAccount, secret } from "./shared/types.ts";
 
 const INGEST = "https://byanyksnvrqfrkeylvll.supabase.co/functions/v1/market-ingest";
@@ -44,23 +44,15 @@ for (const a of accounts) {
   }
   // 로켓그로스 마그네슘 재고: 매일 오전 9시 · 오후 5시(한국 시간) 회차에만 폰으로 보냄
   const kst = new Date(now.getTime() + 9 * 3600_000);
-  if (a.platform === "coupang" && [9, 17].includes(kst.getUTCHours()) && kst.getUTCMinutes() < 5) {
+  // 앱에서 "지금 재고 보기"를 누르면 서버가 _stock_now 를 켜서 다음 회차(5분 안)에 바로 보냄
+  if (a.platform === "coupang" && (state._stock_now || ([9, 17].includes(kst.getUTCHours()) && kst.getUTCMinutes() < 5))) {
     try {
       const stock = await fetchRgStock(account, "마그네슘");
-      if (stock.length) {
-        const r = await ingest({ action: "stock", account_id: a.id, stock });
-        console.log(`📦 ${a.id}: 로켓그로스 마그네슘 ${stock.length}개 옵션 · 알림 ${r.pushed}명`);
-      }
+      const r = await ingest({ action: "stock", account_id: a.id, stock });
+      console.log(`📦 ${a.id}: 로켓그로스 마그네슘 ${stock.length}개 옵션 · 알림 ${r.pushed}명`);
     } catch (e) {
       console.log(`⚠️ ${a.id} 재고: ${(e as Error).message}`);
-    }
-  }
-  // 네이버는 매시 정각 회차에만 진단 정보를 같이 보냄 (주문이 0건으로만 잡히는 원인 확인용)
-  if (a.platform === "naver" && now.getUTCMinutes() < 5) {
-    try {
-      await ingest({ action: "diag", account_id: a.id, info: await naverDiag(account) });
-    } catch (e) {
-      await ingest({ action: "diag", account_id: a.id, info: { error: (e as Error).message.slice(0, 300) } }).catch(() => {});
+      await ingest({ action: "stock", account_id: a.id, error: (e as Error).message }).catch(() => {});
     }
   }
 }
