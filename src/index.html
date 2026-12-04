@@ -2161,12 +2161,20 @@ async function _sbDeleteExp(id) {
 
 async function _sbSyncExpHist() {
   try {
-    const r = await fetch(_SB_URL + '/rest/v1/exp_hist?select=id,data&order=id.desc&limit=500', {
-      headers: _sbH()
-    });
-    if (!r.ok) return;
-    const rows = await r.json();
-    if (!Array.isArray(rows) || !rows.length) return;
+    // 최근 500건만 가져오던 걸, 500건씩 끝까지 나눠서 전부 가져옴(오래된 지출결의서도 앱 목록에 다 보이게)
+    // 처음 한 번만 끝까지 전부 받고, 그 뒤 20초마다 도는 동기화는 최근 500건만(송금·증빙 체크 갱신용) — 매번 전체를 받으면 무거움
+    const rows = [];
+    const _maxOffset = window._expHistFullSynced ? 0 : 100000;
+    for (let offset = 0; offset <= _maxOffset; offset += 500) {
+      const r = await fetch(_SB_URL + '/rest/v1/exp_hist?select=id,data&order=id.desc&limit=500&offset=' + offset, { headers: _sbH() });
+      if (!r.ok) { if (!rows.length) return; break; }
+      const page = await r.json();
+      if (!Array.isArray(page) || !page.length) break;
+      rows.push(...page);
+      if (page.length < 500) break;
+    }
+    if (!rows.length) return;
+    window._expHistFullSynced = true;
     const local = loadExpHist();
     const deletedKeys = new Set(JSON.parse(localStorage.getItem(LS_EXP_DELETED)||'[]'));
     const existingKeys = new Set(local.map(d => (d.date||'')+'|'+(d.vendor||'')+'|'+(d.total||0)));
@@ -13860,11 +13868,27 @@ function _seedSaengseonSangnyukBankUpdate(){
 }
 _seedSaengseonSangnyukBankUpdate();
 function loadExpHist() { try{ return JSON.parse(localStorage.getItem(LS_EXPHIST)||'[]'); }catch{ return []; } }
+// 지출결의서는 개수 제한 없이 전부 이 PC에 보관(예전엔 최근 100건만 남겨서 오래된 건 앱 목록에서 사라졌음 —
+// 클라우드에는 전부 있었음). 저장 공간이 부족하면 ① 지난 날짜 샵마인 업로드 파일 사본(드라이브에 원본 있음)부터
+// 비우고 다시 시도, ② 그래도 부족하면 최근 것 위주로 남기고 안내(클라우드 원본은 그대로)
 function saveExpHist(a){
-  let arr = a.slice(0, 100); // 최대 100개 유지
+  const isQuota = e => e && (e.name==='QuotaExceededError' || e.code===22 || e.code===1014);
+  try { localStorage.setItem(LS_EXPHIST, JSON.stringify(a)); return; }
+  catch(e) { if (!isQuota(e)) throw e; }
+  try {
+    const today = _localISO();
+    const uh = loadUploadHistory(); let freed = false;
+    uh.forEach(h => { if (h.date !== today && h.fileBytesB64) { h.fileBytesB64 = ''; freed = true; } });
+    if (freed) { _saveUploadHistory(uh); try { localStorage.setItem(LS_EXPHIST, JSON.stringify(a)); return; } catch(e) { if (!isQuota(e)) throw e; } }
+  } catch(e) {}
+  let arr = a.slice();
   while (arr.length > 0) {
-    try { localStorage.setItem(LS_EXPHIST, JSON.stringify(arr)); return; }
-    catch(e) { if (e.name==='QuotaExceededError'||e.code===22) { arr = arr.slice(0, Math.floor(arr.length*0.7)); } else throw e; }
+    arr = arr.slice(0, Math.floor(arr.length*0.8));
+    try {
+      localStorage.setItem(LS_EXPHIST, JSON.stringify(arr));
+      if (typeof _poShowToast === 'function') _poShowToast(`⚠ 저장 공간이 부족해서 오래된 지출결의서 ${a.length - arr.length}건은 이 PC 화면에서만 숨겼어요 (클라우드에는 그대로 있어요)`);
+      return;
+    } catch(e) { if (!isQuota(e)) throw e; }
   }
 }
 
@@ -15464,7 +15488,6 @@ function saveExpense() {
   const record = { ...d, id: newId, savedAt: new Date().toISOString() };
   if (pending.length) record.hasAttach = true;
   hist.unshift(record);
-  if (hist.length > 100) hist.splice(100);
   saveExpHist(hist);
   if (pending.length) {
     const newList = pending.map(a => ({ name: a.name, type: a.type, data: a.dataUrl }));
