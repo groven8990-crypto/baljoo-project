@@ -40,3 +40,19 @@ export async function saveOrders(db: SupabaseClient, account: ChannelAccount, fe
   await db.from("channel_accounts").update({ last_synced_at: now.toISOString(), last_error: null }).eq("id", account.id);
   return { fetched: fetched.length, new: fresh.length, pushed };
 }
+
+// 재고 알림 문구: 남은 일수가 짧은 옵션부터. 남은 일수 = 재고 ÷ (최근 30일 판매 ÷ 30)
+export function stockMessage(store: string, rows: Record<string, unknown>[]) {
+  const list = rows.map((r) => {
+    const qty = Math.max(0, Math.round(Number(r.qty) || 0));
+    const perDay = (Number(r.sold30) || 0) / 30;
+    return { name: String(r.name ?? "").replace(/마그네슘/g, "").replace(/\s+/g, " ").trim() || "마그네슘", qty, days: perDay > 0 ? qty / perDay : Infinity };
+  }).sort((a, b) => a.days - b.days);
+  const low = list.filter((r) => r.days < 7).length;
+  return {
+    title: `[로켓그로스 · ${store}] 마그네슘 재고${low ? ` · ${low}개 옵션 7일 안에 품절 예상` : ""}`,
+    body: list.map((r) => `${r.name} ${r.qty.toLocaleString("ko-KR")}개${Number.isFinite(r.days) ? ` (약 ${Math.floor(r.days)}일분)` : ""}`).join("\n").slice(0, 900),
+    url: "./",
+    tag: `stock-${store}`,
+  };
+}

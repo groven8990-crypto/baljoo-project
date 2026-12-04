@@ -4,6 +4,7 @@ import bcrypt from "npm:bcryptjs@2.4.3";
 import { authorization, signedDate } from "../_shared/coupang.ts";
 import { clientSecretSign } from "../_shared/naver.ts";
 import { maskName, regionOf } from "../_shared/types.ts";
+import { stockMessage } from "../_shared/ingest.ts";
 
 Deno.test("이름 마스킹 · 주소 축약", () => {
   assertEquals(maskName("김철수"), "김**");
@@ -89,4 +90,14 @@ Deno.test("샵마인 엑셀 → 주문 (금액 AB-AI+AH, 이름 마스킹, 같�
   assertEquals(alertMessage(o).title, "[쿠팡-로또상회] 신규 주문 3건");
   assertEquals(alertMessage([o[0], { ...o[2], platform: "11번가" }]).body, "쿠팡-로또상회 1 · 11번가 1");
   assertEquals(kstIso(45589.5), "2024-10-24T03:00:00.000Z");
+});
+
+Deno.test("재고 알림: 남은 일수 짧은 순, 7일 미만 개수 표시", () => {
+  const m = stockMessage("자꾸가게", [
+    { name: "마그네슘 1개", qty: 300, sold30: 30 },
+    { name: "마그네슘 2개", qty: 10, sold30: 60 },
+    { name: "마그네슘 3개", qty: 5, sold30: 0 },
+  ]);
+  assertEquals(m.title, "[로켓그로스 · 자꾸가게] 마그네슘 재고 · 1개 옵션 7일 안에 품절 예상");
+  assertEquals(m.body, "2개 10개 (약 5일분)\n1개 300개 (약 300일분)\n3개 5개");
 });

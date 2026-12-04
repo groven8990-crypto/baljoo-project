@@ -82,3 +82,55 @@ export const fetchCoupang: Adapter = async (account, since, now) => {
   }
   return out;
 };
+
+// ── 로켓그로스 재고 ─────────────────────────────────────────
+// 상품명에 keyword 가 들어간 로켓그로스 옵션의 주문 가능 재고 · 최근 30일 판매량.
+//  1) seller-products (businessTypes=rocketGrowth, sellerProductName) 로 옵션ID · 이름 찾기
+//  2) rg/inventory/summaries?vendorItemId= 로 옵션별 재고 (분당 50회 제한 — 옵션 수가 적어 문제 없음)
+export interface RgStock { vendorItemId: string; name: string; qty: number; sold30: number }
+
+async function cpGet(ref: string, path: string, params: URLSearchParams) {
+  const query = params.toString();
+  const res = await fetch(`${HOST}${path}?${query}`, {
+    headers: {
+      Authorization: await authorization(secret(`COUPANG_${ref}_ACCESS_KEY`), secret(`COUPANG_${ref}_SECRET_KEY`), "GET", path, query),
+      "Content-Type": "application/json;charset=UTF-8",
+    },
+  });
+  if (!res.ok) throw new Error(`쿠팡 ${path.split("/").slice(-2).join("/")} ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return await res.json();
+}
+
+export async function fetchRgStock(account: { secret_ref: string }, keyword: string): Promise<RgStock[]> {
+  const ref = account.secret_ref;
+  const vendorId = secret(`COUPANG_${ref}_VENDOR_ID`);
+  const items = new Map<string, string>();
+  let nextToken = "";
+  do {
+    const p = new URLSearchParams({ vendorId, maxPerPage: "100", sellerProductName: keyword, businessTypes: "rocketGrowth" });
+    if (nextToken) p.set("nextToken", nextToken);
+    const body = await cpGet(ref, "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products", p);
+    for (const prod of body.data ?? []) {
+      if (prod.statusName === "상품삭제" || !String(prod.sellerProductName ?? "").includes(keyword)) continue;
+      for (const it of prod.items ?? []) {
+        // 문서 표와 예시의 필드 이름이 달라 둘 다 봄 (rocketGrowthItemData / rocketGrowthItem)
+        const vid = (it.rocketGrowthItemData ?? it.rocketGrowthItem)?.vendorItemId;
+        if (vid) items.set(String(vid), [prod.sellerProductName, it.itemName].filter(Boolean).join(" "));
+      }
+    }
+    nextToken = String(body.nextToken ?? "").trim();
+  } while (nextToken);
+
+  const out: RgStock[] = [];
+  for (const [vid, name] of items) {
+    const body = await cpGet(ref, `/v2/providers/rg_open_api/apis/api/v1/vendors/${vendorId}/rg/inventory/summaries`, new URLSearchParams({ vendorItemId: vid }));
+    const d = (body.data ?? [])[0];
+    out.push({
+      vendorItemId: vid,
+      name,
+      qty: Number(d?.inventoryDetails?.totalOrderableQuantity ?? 0),
+      sold30: Number(d?.salesCountMap?.SALES_COUNT_LAST_THIRTY_DAYS ?? 0),
+    });
+  }
+  return out;
+}
