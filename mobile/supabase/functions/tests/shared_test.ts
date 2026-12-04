@@ -92,12 +92,13 @@ Deno.test("샵마인 엑셀 → 주문 (금액 AB-AI+AH, 이름 마스킹, 같�
   assertEquals(kstIso(45589.5), "2024-10-24T03:00:00.000Z");
 });
 
-Deno.test("재고 알림: 남은 일수 짧은 순, 7일 미만 개수 표시", () => {
+Deno.test("재고 알림: 짧은 문구 (브랜드 · 총 재고 · 옵션별)", () => {
+  const n = "LNH 액티브 트리플샷 마그네슘 450 젖산마그네슘 120정 3종 4개월분";
   const m = stockMessage("자꾸가게", [
-    { name: "마그네슘 1개", qty: 300, sold30: 30 },
-    { name: "마그네슘 2개", qty: 10, sold30: 60 },
-    { name: "마그네슘 3개", qty: 5, sold30: 0 },
+    { name: `${n} 3개 120정`, qty: 0, sold30: 0 },
+    { name: `${n} 1개 120정`, qty: 100, sold30: 30 },
+    { name: `${n} 2개 120정`, qty: 10, sold30: 60 },
   ]);
-  assertEquals(m.title, "[로켓그로스 · 자꾸가게] 마그네슘 재고 · 1개 옵션 7일 안에 품절 예상");
-  assertEquals(m.body, "2개 10개 (약 5일분)\n1개 300개 (약 300일분)\n3개 5개");
+  assertEquals(m.title, "LNH 마그네슘 재고 110개 · 품절 임박 1");
+  assertEquals(m.body, "1개 100 · 2개 10⚠️ · 3개 0");
 });

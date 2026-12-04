@@ -41,18 +41,25 @@ export async function saveOrders(db: SupabaseClient, account: ChannelAccount, fe
   return { fetched: fetched.length, new: fresh.length, pushed };
 }
 
-// 재고 알림 문구: 남은 일수가 짧은 옵션부터. 남은 일수 = 재고 ÷ (최근 30일 판매 ÷ 30)
+// 재고 알림 문구 (짧게): "LNH 마그네슘 재고 100개" / "1개 100 · 2개 0 · 3개 0"
+// 옵션 이름은 상품명 끝의 "N개"(묶음 수)로 줄이고, 브랜드는 상품명 첫 단어를 씁니다.
+export function stockLabel(name: string): string {
+  const m = [...String(name).matchAll(/(\d+)\s*개/g)].pop();
+  return m ? `${m[1]}개` : String(name).slice(0, 12);
+}
 export function stockMessage(store: string, rows: Record<string, unknown>[]) {
   const list = rows.map((r) => {
     const qty = Math.max(0, Math.round(Number(r.qty) || 0));
     const perDay = (Number(r.sold30) || 0) / 30;
-    return { name: String(r.name ?? "").replace(/마그네슘/g, "").replace(/\s+/g, " ").trim() || "마그네슘", qty, days: perDay > 0 ? qty / perDay : Infinity };
-  }).sort((a, b) => a.days - b.days);
-  const low = list.filter((r) => r.days < 7).length;
+    return { label: stockLabel(String(r.name ?? "")), qty, low: perDay > 0 && qty / perDay < 7 };
+  }).sort((a, b) => parseInt(a.label) - parseInt(b.label));
+  const brand = String(rows[0]?.name ?? "").trim().split(/\s+/)[0] || store;
+  const total = list.reduce((a, r) => a + r.qty, 0);
+  const low = list.filter((r) => r.low).length;
   return {
-    title: `[로켓그로스 · ${store}] 마그네슘 재고${low ? ` · ${low}개 옵션 7일 안에 품절 예상` : ""}`,
-    body: list.map((r) => `${r.name} ${r.qty.toLocaleString("ko-KR")}개${Number.isFinite(r.days) ? ` (약 ${Math.floor(r.days)}일분)` : ""}`).join("\n").slice(0, 900),
-    url: "./",
+    title: `${brand} 마그네슘 재고 ${total.toLocaleString("ko-KR")}개${low ? ` · 품절 임박 ${low}` : ""}`,
+    body: list.map((r) => `${r.label} ${r.qty.toLocaleString("ko-KR")}${r.low ? "⚠️" : ""}`).join(" · "),
+    url: "./#stock",
     tag: `stock-${store}`,
   };
 }
