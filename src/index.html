@@ -11765,6 +11765,12 @@ function renderExpHistList() {
   const dateTo   = (document.getElementById('expHistDateTo')  ||{}).value || '';
 
   const todayIso = _localISO();
+  // 기본 화면은 "최근 2개월"(이번 달 + 지난달)만 — 검색·기간·오늘만·송금/증빙 필터를 쓰거나 "전체 보기"를 누르면 전체에서 찾음.
+  // 송금 안 된 건은 오래돼도 항상 보여줌(처리할 건을 놓치지 않게)
+  const _tdy = new Date(); const _pm = new Date(_tdy.getFullYear(), _tdy.getMonth() - 1, 1);
+  const _since = _pm.getFullYear() + '-' + String(_pm.getMonth() + 1).padStart(2, '0') + '-01';
+  const _winOn = !_expShowAll && !q && !dateFrom && !dateTo && !_expTodayOnly && _expPaidFilter === 'all' && _expProofFilter === 'all';
+  let _hidden = 0, _hiddenUnproof = 0;
 
   // 필터
   let filtered = hist.filter(d => {
@@ -11781,8 +11787,19 @@ function renderExpHistList() {
       (d.desc||'').toLowerCase().includes(q) ||
       (d.date||'').includes(q)
     )) return false;
+    if (_winOn && (d.date||'') < _since && d.paid) { _hidden++; if (!d.proof) _hiddenUnproof++; return false; }
     return true;
   });
+  // 기본 화면 안내줄 + 전체 보기 / 지난 증빙 미처리 보기
+  const _barStyle = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;margin-bottom:10px;background:var(--bg2);border-radius:8px;font-size:12px;color:var(--text2)';
+  let _bar = '';
+  if (_winOn && _hidden) {
+    _bar = '<div style="' + _barStyle + '">📅 최근 2개월(' + _since.slice(5).replace('-', '/') + '~) 표시 중 · 이전 ' + _hidden + '건은 숨김 (송금 안 된 건은 항상 표시)' +
+      '<button class="btn btn-sm" style="margin-left:auto" onclick="setExpShowAll(true)">전체 보기</button>' +
+      (_hiddenUnproof ? '<button class="btn btn-sm" onclick="setExpShowAll(true);setExpProofFilter(\'unproof\')">지난 증빙 미처리 ' + _hiddenUnproof + '건 보기</button>' : '') + '</div>';
+  } else if (_expShowAll) {
+    _bar = '<div style="' + _barStyle + '">📚 처음부터 전체 표시 중<button class="btn btn-sm" style="margin-left:auto" onclick="setExpShowAll(false)">최근 2개월만 보기</button></div>';
+  }
   // 날짜 내림차순 정렬 (최신이 위로, 같은 날짜는 작성시각 늦은 것이 위로)
   filtered.sort((a,b) => {
     const ad = (a.date||'') + '|' + (a.savedAt||String(a.id||''));
@@ -11797,13 +11814,16 @@ function renderExpHistList() {
     sumEl.innerHTML = _expHistSumHtml(filtered, false);
   } else if (sumEl) { sumEl.innerHTML = ''; }
 
-  if (!filtered.length) { el.innerHTML = '<p style="font-size:13px;color:var(--text3)">검색 결과가 없습니다.</p>'; return; }
+  if (!filtered.length) { el.innerHTML = _bar + '<p style="font-size:13px;color:var(--text3)">검색 결과가 없습니다.</p>'; return; }
 
   // 거래처별로 그룹핑 — "(주)엠에이씨컴퍼니"/"주식회사 엠에이씨컴퍼니"처럼 표기만 다른 같은 회사는 한 묶음으로
   const groups = _groupHistByVendor(filtered);
 
-  let html = '';
-  Object.values(groups).forEach(g => {
+  let html = _bar;
+  Object.entries(groups).forEach(([_gkey, g]) => {
+    // 거래처 묶음은 최근 5건만 펼치고 나머지는 "더보기"
+    const _open = _expGroupOpen.has(_gkey);
+    const _more = g.items.length - 5;
     const coColor = !g.co ? '#DC2626' : (g.co === '옐로우브릿지' ? '#f59e0b' : '#3b82f6');
     const coLabel = g.co || '⚠ 회사 미지정';
     html += '<div style="margin-bottom:18px">' +
@@ -11814,6 +11834,7 @@ function renderExpHistList() {
       '</div>';
 
     g.items.forEach((d, idx) => {
+      if (!_open && idx >= 5) return;
       const realIdx = hist.indexOf(d);
       const isPaid = !!d.paid;
       const rowBg  = 'background:var(--surface)';
@@ -11855,11 +11876,19 @@ function renderExpHistList() {
         '<button class="btn btn-sm" style="color:var(--danger);border-color:var(--danger);padding:2px 8px" onclick="deleteExpHist(' + realIdx + ')">삭제</button>' +
       '</div>';
     });
+    if (_more > 0) {
+      html += '<button class="btn btn-sm" style="width:100%;margin-top:4px;color:var(--text2)" onclick="toggleExpGroupOpen(\'' + esc(_gkey) + '\')">' +
+        (_open ? '▲ 접기 (최근 5건만 보기)' : '▼ ' + _more + '건 더보기') + '</button>';
+    }
     html += '</div>';
   });
 
   el.innerHTML = html;
 }
+var _expShowAll = false;
+var _expGroupOpen = new Set();
+function setExpShowAll(v){ _expShowAll = !!v; renderExpHistList(); }
+function toggleExpGroupOpen(k){ if (_expGroupOpen.has(k)) _expGroupOpen.delete(k); else _expGroupOpen.add(k); renderExpHistList(); }
 
 function deleteExpHist(i) {
   if (!confirm('이 항목을 삭제할까요?')) return;
