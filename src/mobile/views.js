@@ -117,6 +117,39 @@ async function renderLive() {
   // 현황 화면을 보고 있는 동안 1분마다 새로 고침
   liveTimer = setTimeout(() => { if (!document.hidden) renderLive(); else liveTimer = null; }, 60_000);
 }
+// ── 로켓그로스 재고 (오라클 수집기가 오전 9시 · 오후 5시 · 요청 시 갱신) ─────
+const stockLabel = (name) => { const m = [...String(name).matchAll(/(\d+)\s*개/g)].pop(); return m ? `${m[1]}개` : String(name).slice(0, 12); };
+
+async function renderStock() {
+  const box = $('stockBox');
+  if (!box) return;
+  const { data, error } = await db.from('rg_stock').select('vendor_item_id, name, qty, sold30, updated_at');
+  if (!$('stockBox') || error || !data?.length) { if ($('stockBox')) box.innerHTML = ''; return; }
+  const rows = data.map((r) => ({ ...r, label: stockLabel(r.name), perDay: r.sold30 / 30 })).sort((a, b) => parseInt(a.label) - parseInt(b.label));
+  const total = rows.reduce((a, r) => a + r.qty, 0);
+  const brand = String(rows[0].name || '').trim().split(/\s+/)[0];
+  const at = new Date(Math.max(...rows.map((r) => Date.parse(r.updated_at))))
+    .toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' });
+  box.innerHTML = `<div class="card" id="stock" style="gap:8px">
+    <div class="row"><b>로켓그로스 재고</b><span class="meta">${esc(at)} 기준</span></div>
+    <div><div class="meta">${esc(brand)} 마그네슘 · 판매 가능</div><div class="big">${won(total)}개</div></div>
+    ${rows.map((r) => {
+      const days = r.perDay > 0 ? Math.floor(r.qty / r.perDay) : null;
+      const warn = r.qty === 0 ? '품절' : days !== null && days < 7 ? `약 ${days}일분` : days !== null ? `약 ${days}일분` : '';
+      return `<div class="tbl" style="grid-template-columns:1fr 1fr 1fr"><span>${esc(r.label)} 묶음</span><b class="r${r.qty === 0 || (days !== null && days < 7) ? ' orange' : ''}">${won(r.qty)}개</b><span class="r meta">${esc(warn)}</span></div>`;
+    }).join('')}
+    ${state.role === 'admin' ? '<button class="btn" type="button" id="stockNow">지금 재고 다시 조회</button>' : ''}
+    <div class="meta">매일 오전 9시 · 오후 5시 자동 갱신 · 묶음 옵션은 쿠팡에서 재고를 따로 관리합니다</div>
+  </div>`;
+  const btn = $('stockNow');
+  if (btn) btn.onclick = async () => {
+    btn.disabled = true;
+    const { error: e } = await db.from('rg_stock_requests').insert({});
+    btn.textContent = e ? '요청 실패 — 잠시 후 다시 눌러 주세요' : '요청했습니다 · 5분 안에 갱신되고 폰으로 알림이 갑니다';
+  };
+  if (location.hash === '#stock') box.scrollIntoView({ block: 'start' });
+}
+
 // ── 현황 ──────────────────────────────────────────────────
 export async function renderHome() {
   const today = kstToday();
@@ -143,7 +176,7 @@ export async function renderHome() {
   } else {
     rows = days.slice().reverse().map((d) => { const s = modelOf(d); return [`${+d.slice(5, 7)}/${+d.slice(8)} (${dow(d)})${d === today ? ' 진행 중' : ''}`, s.sales, s.profit, d === today]; });
   }
-  $('homeMain').innerHTML = `${state.home === '오늘' ? '<div id="liveBox"></div>' : ''}
+  $('homeMain').innerHTML = `${state.home === '오늘' ? '<div id="liveBox"></div><div id="stockBox"></div>' : ''}
     <div class="card" style="gap:10px">
       <div class="row" style="align-items:flex-end">
         <div><div class="meta">${state.home === '오늘' ? '보고서 기준 매출 (전 채널 · 순이익)' : '총 매출'} · ${won(m.count)}건</div><div class="big">${won(m.sales)}원</div></div>
@@ -163,6 +196,7 @@ export async function renderHome() {
   c.bind($('homeMain'));
   $('toReport').onclick = () => state.go('report');
   renderLive();
+  renderStock();
 }
 
 // ── 보고서 ────────────────────────────────────────────────
