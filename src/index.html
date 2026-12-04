@@ -2804,6 +2804,24 @@ function applyOrderOverride(o){
 // 마그네슘(액티브 트리플샷) 상품명 판별 — 또또컴퍼니 발주서에 "마드네슘"처럼 오타로 오는 경우가 있어서
 // (11/23 "액티브 트리플샷 마드네슘 450 120정" 3건이 미매칭으로 빠져 발주서에 안 뜸) 흔한 오타·제품명까지 같이 봄
 function _isMagnesiumText(s){ return /마그네슘|마드네슘|마그내슘|마그네숨|마그내숨|마구네슘|트리플샷/.test(String(s||'').replace(/\s+/g,'')); }
+// ── 양파 옵션별 발주처·공급처 상품명·매입가 (사장님 "양파 옵션별 발주처·마진표" 2026-12-04) ──
+const ONION_MANSEONG_ROUTE = {
+  2:  { vendor: '늘푸른우리', item: '국내산 햇양파 (중) 2kg', option: '',                cost: 5600 },
+  3:  { vendor: '해담별',     item: '햇양파',               option: '3kg 중 (100~150g)',  cost: 5100 },
+  5:  { vendor: '해담별',     item: '햇양파',               option: '5kg 중 (100~150g)',  cost: 7000 },
+  10: { vendor: '해담별',     item: '햇양파',               option: '10kg 중 (100~150g)', cost: 11700 },
+};
+// 햇양파 특(최고집) 매입가 — 표에 값이 있는 것만(나머지는 최고집 단가 확인 필요)
+const ONION_TEUK_COST = { 10: 13900 };
+function _onionKg(...texts){
+  for (const t of texts) { const m = String(t||'').match(/(\d+(?:\.\d+)?)\s*kg/i); if (m) return parseFloat(m[1]); }
+  return null;
+}
+// 만생종 햇양파 주문의 중량(선택사항/노출옵션 우선 — 상품명엔 "1~10kg"이 들어 있어서 맨 마지막)으로 발주처를 정함
+function _onionRoute(productText, ...optTexts){
+  const kg = _onionKg(...optTexts) ?? _onionKg(String(productText||'').replace(/\d+\s*~\s*\d+\s*kg/ig, ''));
+  return (kg != null && ONION_MANSEONG_ROUTE[kg]) ? { kg, ...ONION_MANSEONG_ROUTE[kg] } : null;
+}
 function detectVendor(vc, productName, selectOpt) {
   const c = String(vc||'').trim();
   const pn = String(productName||'').toLowerCase();
@@ -2815,8 +2833,12 @@ function detectVendor(vc, productName, selectOpt) {
   if ((pn.includes('실비') && pn.includes('김치')) || (c.includes('실비') && c.includes('김치'))) return '해담별';
   // 완도 활전복은 해담별 발주(사장님 요청, 11/27) — 예전에 늘푸른우리로 잘못 등록돼 있었음
   if (pn.includes('전복') || c.includes('전복')) return '해담별';
-  // 2026 만생종 햇양파(늘푸른]만생종양파…)는 최고집이 아니라 늘푸른우리(발주 사이트)로 발주(사장님 요청, 11/26)
-  if ((pn.includes('만생종') && pn.includes('양파')) || /^늘푸른\]만생종양파/.test(c)) return '늘푸른우리';
+  // 2026 만생종 햇양파는 옵션(중량)마다 발주처가 다름 — 양파 옵션별 발주처·마진표(12/04) 기준.
+  // 2kg 늘푸른우리 / 3·5·10kg 해담별 / 1·7kg 미정(발주처 정해지기 전까진 미매칭으로 남겨 직접 확인)
+  if ((pn.includes('만생종') && pn.includes('양파')) || /^늘푸른\]만생종양파/.test(c)) {
+    const _r = _onionRoute(pn + ' ' + c, so);
+    return _r ? _r.vendor : null;
+  }
   // 홍어(홍어회)는 전부 일해수산(목포) 제품 — 코드에 일해수산 접두사가 없이 들어와도 일해수산 발주서로
   if (pn.includes('홍어') || c.includes('홍어')) return '일해수산';
   const codes = loadCodes();
@@ -9169,6 +9191,12 @@ function rematchAllOrders(){
     o.opt_mapped=parsed.optMapped||false;
     o.opt_needs_check=parsed.optNeedsCheck||false;
     o.mapped_code=parsed.mappedCode||'';
+    // 만생종 햇양파: 옵션(중량)별 발주처와 공급처 상품명으로 발주서 품목명을 맞춤(1·7kg은 발주처 미정 → 미매칭)
+    if (/만생종/.test(String(o.product||'')) && /양파/.test(String(o.product||''))) {
+      const _on = _onionRoute(o.product, o.select_opt, o.disp_opt, o.option_name);
+      if (_on) { vk = _on.vendor; o.item_name = _on.item; o.option_name = _on.option; o.code_qty = 1; }
+      else { vk = null; }
+    }
     // 시간대 규칙은 기본 파싱값을 다 넣은 "뒤에" 적용해야 함 — 예전엔 규칙이 대체 코드(예: 일비]박대/3P-1)의
     // 품목·옵션·수량을 넣자마자 바로 아래에서 원래 코드(해담별 …-2) 값으로 다시 덮어써서, 재매칭(수정·코드
     // 등록·새로고침)될 때마다 박대가 1개 → 2개로 되돌아가 발주서에 2개로 나갔음
@@ -22314,7 +22342,13 @@ function srBuildProfitRows(orders){
         const _reg = db[srPurchaseKey(o)] || {};
         if (Number(_reg.unit)) saved = Object.assign({}, _reg, saved, { unit: _reg.unit, shipFee: (saved.shipFee != null ? saved.shipFee : _reg.shipFee) });
       }
-      const tableCost = (!saved.unit && (!isManualB2B || b2bName !== '그린켐')) ? priceLookupCost(o.vendor_key, norm.item) : null;
+      let tableCost = (!saved.unit && (!isManualB2B || b2bName !== '그린켐')) ? priceLookupCost(o.vendor_key, norm.item) : null;
+      // 양파 옵션별 매입가(배송비 포함, 사장님 표 12/04) — 직접 넣은 매입단가가 없을 때만
+      if (!saved.unit && /양파/.test(String(o.product||'') + ' ' + norm.item)) {
+        const _kg = _onionKg(o.select_opt, o.disp_opt, norm.option, o.option_name);
+        if (/만생종/.test(String(o.product||''))) { const _on = _onionRoute(o.product, o.select_opt, o.disp_opt, norm.option); if (_on && _on.vendor === o.vendor_key) tableCost = _on.cost; }
+        else if (o.vendor_key === '최고집' && _kg != null && ONION_TEUK_COST[_kg]) tableCost = ONION_TEUK_COST[_kg];
+      }
       map[key] = {
         key,
         brand:    srBrandFromAlias(o.alias),
