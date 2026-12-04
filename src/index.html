@@ -2174,18 +2174,19 @@ async function _sbSyncExpHist() {
       if (page.length < 500) break;
     }
     if (!rows.length) return;
+    const _wasFull = !window._expHistFullSynced;
     window._expHistFullSynced = true;
     const local = loadExpHist();
     const deletedKeys = new Set(JSON.parse(localStorage.getItem(LS_EXP_DELETED)||'[]'));
     const existingKeys = new Set(local.map(d => (d.date||'')+'|'+(d.vendor||'')+'|'+(d.total||0)));
     const byId = new Map(local.map((d,i) => [d.id, i]));
-    let added = 0, updated = 0;
+    let added = 0, updated = 0, _skDel = 0, _skDup = 0;
     for (const row of rows) {
       const rec = row.data;
       if (!rec) continue;
       const recId = rec.id || row.id;
       const key = (rec.date||'')+'|'+(rec.vendor||'')+'|'+(rec.total||0);
-      if (deletedKeys.has(key)) continue;
+      if (deletedKeys.has(key)) { _skDel++; continue; }
       if (!rec.id) rec.id = recId;
       if (byId.has(recId)) {
         // 이미 있는 기록 — 다른 컴퓨터에서 송금완료/증빙체크 등을 바꿨으면 최신 내용으로 갱신
@@ -2197,12 +2198,14 @@ async function _sbSyncExpHist() {
         }
         continue;
       }
-      if (existingKeys.has(key)) continue;
+      if (existingKeys.has(key)) { if (!byId.has(recId)) _skDup++; continue; }
       existingKeys.add(key);
       byId.set(recId, local.length);
       local.push(rec);
       added++;
     }
+    // 클라우드 전체 건수와 화면에 안 넣은 이유(이 PC에서 삭제한 건 / 날짜·거래처·금액이 같은 중복)를 기억 — 작성이력 카드에 표시
+    if (_wasFull) window._expSyncStats = { cloud: rows.length, deleted: _skDel, dup: _skDup };
     if (added > 0 || updated > 0) {
       local.sort((a,b) => (b.date||'') < (a.date||'') ? -1 : (b.date||'') > (a.date||'') ? 1 : 0);
       saveExpHist(local);
@@ -11790,16 +11793,18 @@ function renderExpHistList() {
     if (_winOn && (d.date||'') < _since && d.paid) { _hidden++; if (!d.proof) _hiddenUnproof++; return false; }
     return true;
   });
-  // 기본 화면 안내줄 + 전체 보기 / 지난 증빙 미처리 보기
-  const _barStyle = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;margin-bottom:10px;background:var(--bg2);border-radius:8px;font-size:12px;color:var(--text2)';
-  let _bar = '';
-  if (_winOn && _hidden) {
-    _bar = '<div style="' + _barStyle + '">📅 최근 2개월(' + _since.slice(5).replace('-', '/') + '~) 표시 중 · 이전 ' + _hidden + '건은 숨김 (송금 안 된 건은 항상 표시)' +
-      '<button class="btn btn-sm" style="margin-left:auto" onclick="setExpShowAll(true)">전체 보기</button>' +
-      (_hiddenUnproof ? '<button class="btn btn-sm" onclick="setExpShowAll(true);setExpProofFilter(\'unproof\')">지난 증빙 미처리 ' + _hiddenUnproof + '건 보기</button>' : '') + '</div>';
-  } else if (_expShowAll) {
-    _bar = '<div style="' + _barStyle + '">📚 처음부터 전체 표시 중<button class="btn btn-sm" style="margin-left:auto" onclick="setExpShowAll(false)">최근 2개월만 보기</button></div>';
-  }
+  // 보기 전환 카드 — [최근 2개월] / [전체]를 언제든 왔다갔다 + 전체 건수 안내
+  const _winSince = _since.slice(5).replace('-', '/');
+  const _total = hist.length;
+  const _seg = (on, label, fn) => '<button class="btn btn-sm" onclick="' + fn + '" style="padding:5px 14px;border-radius:0;' + (on ? 'background:var(--text);color:#fff;border-color:var(--text);font-weight:700' : 'background:#fff;color:var(--text2)') + '">' + label + '</button>';
+  const _st = window._expSyncStats;
+  const _stTxt = _st ? ' · 클라우드 ' + _st.cloud + '건' + ((_st.deleted || _st.dup) ? ' 중 ' + [_st.deleted ? '이 PC에서 삭제한 ' + _st.deleted + '건' : '', _st.dup ? '날짜·거래처·금액이 같은 중복 ' + _st.dup + '건' : ''].filter(Boolean).join(', ') + ' 제외' : '') : '';
+  let _bar = '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin-bottom:10px;background:var(--bg2);border:1px solid var(--border);border-radius:8px;font-size:12px;color:var(--text2)">' +
+    '<span style="font-weight:700;color:var(--text)">📂 보기</span>' +
+    '<span style="display:inline-flex;border-radius:6px;overflow:hidden">' + _seg(!_expShowAll, '최근 2개월 (' + _winSince + '~)', 'setExpShowAll(false)') + _seg(_expShowAll, '전체 (' + _total + '건)', 'setExpShowAll(true)') + '</span>' +
+    '<span>' + (_expShowAll ? '처음부터 전부 표시 중' : (_hidden ? '이전 ' + _hidden + '건 숨김 (송금 안 된 건은 항상 표시)' : '숨긴 건 없음')) + (!_winOn && !_expShowAll && (q || dateFrom || dateTo || _expTodayOnly || _expPaidFilter !== 'all' || _expProofFilter !== 'all') ? ' · 검색/필터 중이라 전체에서 찾는 중' : '') + '</span>' +
+    (_winOn && _hiddenUnproof ? '<button class="btn btn-sm" onclick="setExpShowAll(true);setExpProofFilter(\'unproof\')">지난 증빙 미처리 ' + _hiddenUnproof + '건 보기</button>' : '') +
+    '<span style="margin-left:auto;color:var(--text3);font-size:11px">이 PC 보관 ' + _total + '건' + _stTxt + '</span></div>';
   // 날짜 내림차순 정렬 (최신이 위로, 같은 날짜는 작성시각 늦은 것이 위로)
   filtered.sort((a,b) => {
     const ad = (a.date||'') + '|' + (a.savedAt||String(a.id||''));
