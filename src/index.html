@@ -19671,9 +19671,15 @@ function _srSalesAmt(o){
     for (const t of [o.option_name, o.select_opt, o.disp_opt, o.product]) { const m = String(t||'').match(/(\d+)\s*세트/); if (m) { sets = parseInt(m[1]) || 1; break; } }
     base = _ppungtigiSetPrice(sets) * (Number(o.qty)||1);
   }
-  // 쿠폰 거는 상품(순살갈치 등) — 파일 금액은 쿠폰 빼기 전 정상가라 매출이 부풀려짐 → 등록된 쿠폰 적용가로 바꿈
-  const _cp = (typeof _srCouponAmt === 'function') ? _srCouponAmt(o, base) : null;
-  if (_cp != null) base = _cp;
+  // 쿠폰 거는 상품(순살갈치 등) — 파일 금액은 쿠폰 빼기 전 정상가라 매출이 부풀려짐.
+  // ① 쿠팡 API에서 받아 둔 이 주문의 실제 쿠폰 할인액 → ② 직접 등록한 쿠폰 적용가 → ③ 최근 같은 상품·금액 주문의 쿠폰액 순
+  const _api = (typeof _cpApiSales === 'function') ? _cpApiSales(o, base) : null;
+  if (_api != null && _api.exact) base = _api.amt;
+  else {
+    const _cp = (typeof _srCouponAmt === 'function') ? _srCouponAmt(o, base) : null;
+    if (_cp != null) base = _cp;
+    else if (_api != null) base = _api.amt;
+  }
   const list = srLoadSalesOverride();
   if(!list.length) return base;
   const code = String(o.vendor_code||'').trim();
@@ -19737,6 +19743,85 @@ function _srCouponAmt(o, base){
   }
   if (r.mode === 'discount') return Math.max(0, Math.round((Number(base)||0) - per * qty));
   return Math.round(per * qty);
+}
+// ── 쿠팡 API 쿠폰 할인액 자동 반영 ──
+// 오라클 서버 수집기가 쿠팡 주문을 받을 때 판매자 부담 쿠폰(즉시할인·다운로드 쿠폰) 금액도 저장함(서버 orders.discount).
+// 매출 계산 때 쿠팡 주문번호로 조회해서 "파일 금액 − 쿠폰"으로 잡음 → 쿠폰가를 따로 적을 필요 없음.
+// 뻥튀기·마그네슘·목전지는 기존에 확인한 고정 판매가를 그대로 씀
+const _cpDisc = {};            // 주문번호 → [{product_name, option_name, qty, amount, discount, has_detail}]
+let _cpRecent = null;          // 최근 60일 상품·옵션·단가별 쿠폰액 (주문번호로 못 찾은 예전 주문용)
+const _cpAsked = new Set(), _cpPending = new Set();
+let _cpTimer = null, _cpRecentAsked = false;
+function _cpNorm(t){ return String(t||'').replace(/[\s\[\]\(\),\/]+/g,'').toLowerCase(); }
+function _cpNameLike(a, b){
+  const x = _cpNorm(a), y = _cpNorm(b);
+  if (!x || !y) return false;
+  if (x === y || x.includes(y) || y.includes(x)) return true;
+  const ta = new Set(String(a||'').split(/[\s,\/]+/).filter(w => w.length >= 2));
+  let hit = 0; String(b||'').split(/[\s,\/]+/).forEach(w => { if (w.length >= 2 && ta.has(w)) hit++; });
+  return hit >= 4;
+}
+function _cpEligible(o){
+  if (!o || !/쿠팡/.test(String(o.alias_raw||o.alias||'') + ' ' + String(o.shop_mall||''))) return false;
+  if (/^그린켐/.test(String(o.order_no||''))) return false;
+  if (/뻥튀기/.test(String(o.product||''))) return false;
+  if (o.vendor_key === '마그네슘' || (typeof _isMagnesiumText === 'function' && _isMagnesiumText(String(o.product||'')))) return false;
+  if (/목전지/.test(String(o.product||''))) return false;
+  return true;
+}
+function _cpQueue(no){
+  if (!no || _cpAsked.has(no)) return;
+  _cpAsked.add(no); _cpPending.add(no);
+  clearTimeout(_cpTimer); _cpTimer = setTimeout(_cpFlush, 400);
+}
+async function _cpFlush(){
+  const ids = [..._cpPending]; _cpPending.clear();
+  let changed = false;
+  try {
+    for (let i = 0; i < ids.length; i += 400) {
+      const r = await fetch(_SB_URL + '/rest/v1/rpc/order_discounts', { method:'POST', headers: Object.assign({'Content-Type':'application/json'}, _sbH()), body: JSON.stringify({ ids: ids.slice(i, i+400) }) });
+      if (!r.ok) break;
+      for (const row of (await r.json()) || []) {
+        (_cpDisc[row.external_order_id] = _cpDisc[row.external_order_id] || []).push(row);
+        if (row.has_detail) changed = true;
+      }
+    }
+    if (!_cpRecentAsked) {
+      _cpRecentAsked = true;
+      const r2 = await fetch(_SB_URL + '/rest/v1/rpc/coupon_recent', { method:'POST', headers: Object.assign({'Content-Type':'application/json'}, _sbH()), body: '{}' });
+      if (r2.ok) { _cpRecent = (await r2.json()) || []; if (_cpRecent.some(x => x.discount_per_unit > 0)) changed = true; }
+    }
+  } catch(e) { console.warn('[쿠폰] 조회 실패', e); }
+  if (changed) {
+    try {
+      const rpt = document.getElementById('srReport');
+      if (rpt && rpt.innerHTML.trim() && typeof srRender === 'function') srRender();
+      else if (typeof srRenderProfitPanel === 'function') srRenderProfitPanel(Array.isArray(allOrders) ? allOrders : []);
+    } catch(_) {}
+  }
+}
+// 쿠폰 뺀 매출 {amt, exact} — exact: 이 주문 자체의 쿠폰 금액을 찾음 / 아니면 최근 같은 상품·단가 주문 기준. 모르면 null
+function _cpApiSales(o, base){
+  if (!_cpEligible(o)) return null;
+  const no = String(o.order_no||'').trim();
+  if (!no) return null;
+  if (!_cpDisc[no]) { _cpQueue(no); }
+  const qty = Number(o.qty) || 1;
+  const rows = (_cpDisc[no] || []).filter(r => r.has_detail);
+  if (rows.length) {
+    let row = rows.length === 1 ? rows[0] : (rows.find(r => _cpNameLike(r.option_name, o.disp_opt) && _cpNameLike(r.product_name, o.product)) || rows.find(r => Math.round(r.amount) === Math.round(Number(o.order_amt)||0)) || null);
+    if (row) {
+      if (!(row.discount > 0)) return { amt: base, exact: true };
+      const ratio = row.amount > 0 ? Math.min(1, row.discount / row.amount) : 0;
+      return { amt: Math.round(base * (1 - ratio)), exact: true };
+    }
+  }
+  if (Array.isArray(_cpRecent) && _cpRecent.length) {
+    const unit = Math.round((Number(o.order_amt)||0) / qty);
+    const hit = _cpRecent.find(r => Math.abs(r.unit_amount - unit) <= 1 && r.discount_per_unit > 0 && _cpNameLike(r.product_name, o.product));
+    if (hit) return { amt: Math.max(0, Math.round(base - hit.discount_per_unit * qty)), exact: false };
+  }
+  return null;
 }
 function _srParseCouponTiers(txt){
   // "2:22000, 4개:40,000원" 처럼 금액에 천단위 쉼표가 있어도 됨 (개수와 금액 사이엔 : 또는 =)

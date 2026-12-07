@@ -11,6 +11,10 @@ export interface NormalizedOrder {
   amount: number;
   buyer_masked: string | null;
   receiver_region: string | null;
+  // 판매자 부담 쿠폰 할인액(쿠팡 즉시할인·다운로드 쿠폰) — 매출을 쿠폰 뺀 금액으로 잡는 데 씀
+  discount?: number;
+  // 쿠팡 응답의 금액 관련 원본 숫자(가격·할인·쿠폰 필드) — 계산 확인용
+  price_detail?: Record<string, number> | null;
 }
 
 export interface ChannelAccount {
