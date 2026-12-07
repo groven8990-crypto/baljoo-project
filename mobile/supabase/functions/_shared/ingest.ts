@@ -33,6 +33,17 @@ export async function saveOrders(db: SupabaseClient, account: ChannelAccount, fe
   if (error) throw error;
   const fresh = (inserted ?? []) as NormalizedOrder[];
 
+  // 이미 저장된 주문도 쿠폰 할인액 · 금액 원본은 최신 값으로 채움 (예전엔 안 받던 칸이라 비어 있음)
+  const freshKey = new Set(fresh.map((o) => `${o.external_order_id}|${o.external_item_id}`));
+  const fill = fetched.filter((o) => o.price_detail && !freshKey.has(`${o.external_order_id}|${o.external_item_id}`));
+  if (fill.length) {
+    const { error: e2 } = await db.from("orders").upsert(
+      fill.map((o) => ({ ...o, account_id: account.id, platform: account.platform })),
+      { onConflict: "platform,external_order_id,external_item_id" },
+    );
+    if (e2) console.error("쿠폰 할인액 갱신 실패", e2.message);
+  }
+
   let pushed = 0;
   if (fresh.length && account.last_synced_at) {
     pushed = await pushToMembers(db, "order", { ...orderMessage(account, fresh), url: "./#orders", tag: `order-${account.id}` });

@@ -31,7 +31,19 @@ function clean(o: Record<string, unknown>): NormalizedOrder | null {
     amount: Math.max(0, Math.round(Number(o.amount) || 0)),
     buyer_masked: maskName(str(o.buyer_masked, 40)),
     receiver_region: regionOf(str(o.receiver_region, 200)),
+    discount: Math.max(0, Math.round(Number(o.discount) || 0)),
+    price_detail: detail(o.price_detail),
   };
+}
+
+// 금액 원본은 숫자 칸만, 최대 30개
+function detail(v: unknown): Record<string, number> | null {
+  if (!v || typeof v !== "object") return null;
+  const out: Record<string, number> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 30)) {
+    if (/^[A-Za-z0-9_]{1,60}$/.test(k) && Number.isFinite(Number(x))) out[k] = Number(x);
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 Deno.serve(async (req) => {

@@ -29,6 +29,24 @@ export async function authorization(accessKey: string, secretKey: string, method
 }
 
 // KST 날짜 yyyy-MM-dd
+// 판매자가 부담하는 쿠폰 할인액 = 즉시할인 쿠폰 + 다운로드 쿠폰. 두 칸이 없으면 전체 할인액 − 쿠팡 부담 할인액.
+// (쿠팡 부담 할인은 정산금에서 안 빠지므로 제외) orderPrice 는 쿠폰 빼기 전 금액이라 매출 = orderPrice − 이 값
+// deno-lint-ignore no-explicit-any
+function sellerDiscount(item: any): number {
+  const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
+  const coupons = n(item.instantCouponDiscount) + n(item.downloadableCouponDiscount);
+  if (coupons > 0) return coupons;
+  return Math.max(0, n(item.discountPrice) - n(item.coupangDiscount));
+}
+// deno-lint-ignore no-explicit-any
+function priceDetail(item: any): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(item ?? {})) {
+    if (/price|discount|coupon|amount/i.test(k) && v != null && v !== "" && Number.isFinite(Number(v))) out[k] = Number(v);
+  }
+  return out;
+}
+
 function kstDay(d: Date): string {
   return new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
 }
@@ -72,6 +90,8 @@ export const fetchCoupang: Adapter = async (account, since, now) => {
             option_name: item.sellerProductItemName ?? null,
             qty: Number(item.shippingCount ?? 1),
             amount: Number(item.orderPrice ?? 0),
+            discount: sellerDiscount(item),
+            price_detail: priceDetail(item),
             buyer_masked: maskName(sheet.receiver?.name ?? sheet.orderer?.name),
             receiver_region: regionOf(sheet.receiver?.addr1),
           });
