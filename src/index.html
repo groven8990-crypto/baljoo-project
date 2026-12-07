@@ -3328,6 +3328,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   _sbLoadKV('sales_amt_override').then(remote=>{
     if(Array.isArray(remote)) localStorage.setItem(LS_SALES_OVERRIDE, JSON.stringify(remote));
   }).catch(()=>{});
+  _sbLoadKV('coupon_price').then(remote=>{
+    if(Array.isArray(remote)) localStorage.setItem('yb_coupon_price', JSON.stringify(remote));
+  }).catch(()=>{});
   _sbLoadKV('kakao_room_names').then(remote=>{
     if(remote && typeof remote==='object') localStorage.setItem(LS_KAKAO_ROOM_NAMES, JSON.stringify(remote));
   }).catch(()=>{});
@@ -4198,7 +4201,12 @@ function handleFile(file, onDone) {
           if (_bundleQtys) { parsed.optionName = soOne; parsed.codeQty = _bundleQtys[_oi]; }
           // 주문금액 = AB - AI + AH + 구매쿠폰적용금액 (지마켓/옥션만 · 플랫폼이 전액 부담하는 게 기본값이라
           // 원래 주문금액에 전액을 더해줌 — 반반부담 행사 기간엔 업로드 화면 체크박스로 절반만 반영하도록 전환)
-          const _ab=parseFloat(r[27])||0,_ah=parseFloat(r[33])||0,_ai=parseFloat(r[34])||0;
+          // 금액 열은 원래 샵마인 양식의 고정 위치(AB=27 총주문금액·AH=33 배송비·AI=34 할인금액)를 쓰는데, 열 구성이 다른
+          // 파일(예: "API합침" 샵마인 끊김 대체 파일 — 33열)은 27번이 결제일시라 매출이 전부 2026원으로 잡혔음 → 헤더 이름으로 찾음
+          const _amtCol=(fix,name)=>{ if(String(H[fix]||'').trim()===name) return fix; const i=H.findIndex(h=>String(h||'').trim()===name); return i>=0?i:(H.length>34?fix:-1); };
+          const _num=v=>parseFloat(String(v==null?'':v).replace(/,/g,''))||0;
+          const _cAB=_amtCol(27,'총주문금액'),_cAH=_amtCol(33,'배송비'),_cAI=_amtCol(34,'할인금액');
+          const _ab=_cAB>=0?_num(r[_cAB]):0,_ah=_cAH>=0?_num(r[_cAH]):0,_ai=_cAI>=0?_num(r[_cAI]):0;
           const _smRaw=C.sm>=0?String(r[C.sm]||'').trim():'';
           const _siRaw=C.si>=0?String(r[C.si]||''):'';
           // "쇼핑몰" 열이 따로 없는 양식(예: "별칭(쇼핑몰계정)"에 "옥션-로또상회"처럼 상호랑 같이 찍혀오는 경우)도
@@ -13555,7 +13563,12 @@ function handleFileAdd(file, onDone){
           if (_bundleQtys) { parsed.optionName = soOne; parsed.codeQty = _bundleQtys[_oi]; }
           // 주문금액 = AB - AI + AH + 구매쿠폰적용금액 (지마켓/옥션만 · 플랫폼이 전액 부담하는 게 기본값이라
           // 원래 주문금액에 전액을 더해줌 — 반반부담 행사 기간엔 업로드 화면 체크박스로 절반만 반영하도록 전환)
-          const _ab=parseFloat(r[27])||0,_ah=parseFloat(r[33])||0,_ai=parseFloat(r[34])||0;
+          // 금액 열은 원래 샵마인 양식의 고정 위치(AB=27 총주문금액·AH=33 배송비·AI=34 할인금액)를 쓰는데, 열 구성이 다른
+          // 파일(예: "API합침" 샵마인 끊김 대체 파일 — 33열)은 27번이 결제일시라 매출이 전부 2026원으로 잡혔음 → 헤더 이름으로 찾음
+          const _amtCol=(fix,name)=>{ if(String(H[fix]||'').trim()===name) return fix; const i=H.findIndex(h=>String(h||'').trim()===name); return i>=0?i:(H.length>34?fix:-1); };
+          const _num=v=>parseFloat(String(v==null?'':v).replace(/,/g,''))||0;
+          const _cAB=_amtCol(27,'총주문금액'),_cAH=_amtCol(33,'배송비'),_cAI=_amtCol(34,'할인금액');
+          const _ab=_cAB>=0?_num(r[_cAB]):0,_ah=_cAH>=0?_num(r[_cAH]):0,_ai=_cAI>=0?_num(r[_cAI]):0;
           const _smRaw=C.sm>=0?String(r[C.sm]||'').trim():'';
           const _siRaw=C.si>=0?String(r[C.si]||''):'';
           // "쇼핑몰" 열이 따로 없는 양식(예: "별칭(쇼핑몰계정)"에 "옥션-로또상회"처럼 상호랑 같이 찍혀오는 경우)도
@@ -17450,6 +17463,28 @@ function reconExportXlsx() {
       <div id="soList"></div>
     </div>
   </div>
+  <div class="card">
+    <div class="card-title" style="cursor:pointer;user-select:none" onclick="var b=document.getElementById('cpBody');var t=document.getElementById('cpToggle');if(b.style.display==='none'){b.style.display='';t.textContent='▲ 접기';srRenderCouponPrice();}else{b.style.display='none';t.textContent='▼ 펼치기';}">
+      🎟️ 쿠폰 적용가 (쿠폰 거는 상품 — 쿠폰 뺀 금액으로 매출)
+      <span id="cpToggle" style="font-size:12px;color:var(--text3);margin-left:8px;font-weight:400">▼ 펼치기</span>
+    </div>
+    <div id="cpBody" style="display:none">
+      <div class="alert alert-info" style="margin-bottom:10px;font-size:12px">
+        쿠팡 판매자 쿠폰은 샵마인 파일 금액(총주문금액·정산예정금액)에 안 빠져서 <b>정상가로 매출이 잡혀요</b>. 상품명 키워드와 <b>옵션 개수별 쿠폰 적용 금액</b>을 등록하면 그 금액으로 매출을 잡고, 수수료는 그 금액 기준으로 빠져서 <b>순이익이 실제 정산금 기준</b>이 돼요.<br>
+        예: 키워드 <code>순살갈치</code> · 별칭 <code>로또상회</code> · <code>2:22000, 4:40000, 6:57000</code> (옵션 "270g 6개" → 6개 금액 적용)<br>
+        💡 "정상가 − 쿠폰금액"을 고르면 개수별로 <b>쿠폰 할인액</b>만 적으면 돼요 (예: <code>2:2000, 4:4000, 6:6000</code>). 뻥튀기는 기존 고정표 그대로예요.
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1.6fr auto;gap:8px;align-items:end;margin-bottom:10px">
+        <div><label style="display:block;font-size:11px;color:var(--text3);margin-bottom:4px">상품명 키워드</label><input class="inp" id="cpKw" placeholder="예: 순살갈치" style="font-size:12px"></div>
+        <div><label style="display:block;font-size:11px;color:var(--text3);margin-bottom:4px">별칭 조건 (선택)</label><input class="inp" id="cpAlias" placeholder="예: 로또상회" style="font-size:12px"></div>
+        <div><label style="display:block;font-size:11px;color:var(--text3);margin-bottom:4px">입력 방식</label><select class="inp" id="cpMode" style="font-size:12px"><option value="price">쿠폰 적용 판매가</option><option value="discount">정상가 − 쿠폰금액</option></select></div>
+        <div><label style="display:block;font-size:11px;color:var(--text3);margin-bottom:4px">개수:금액 (쉼표로 구분)</label><input class="inp" id="cpTiers" placeholder="2:22000, 4:40000, 6:57000" style="font-size:12px"></div>
+        <button class="btn btn-primary" onclick="srAddCouponPrice()" style="height:36px">+ 저장</button>
+      </div>
+      <div id="cpErr" style="color:var(--danger);font-size:12px;margin-bottom:8px"></div>
+      <div id="cpList"></div>
+    </div>
+  </div>
   <div id="srReport"></div>
   </div><!-- /srsub-sales -->
   <!-- 매입 보고 패널 -->
@@ -19636,6 +19671,9 @@ function _srSalesAmt(o){
     for (const t of [o.option_name, o.select_opt, o.disp_opt, o.product]) { const m = String(t||'').match(/(\d+)\s*세트/); if (m) { sets = parseInt(m[1]) || 1; break; } }
     base = _ppungtigiSetPrice(sets) * (Number(o.qty)||1);
   }
+  // 쿠폰 거는 상품(순살갈치 등) — 파일 금액은 쿠폰 빼기 전 정상가라 매출이 부풀려짐 → 등록된 쿠폰 적용가로 바꿈
+  const _cp = (typeof _srCouponAmt === 'function') ? _srCouponAmt(o, base) : null;
+  if (_cp != null) base = _cp;
   const list = srLoadSalesOverride();
   if(!list.length) return base;
   const code = String(o.vendor_code||'').trim();
@@ -19647,6 +19685,113 @@ function _srSalesAmt(o){
     return (Number(ov.amount)||0) * (Number(o.qty)||1);
   }
   return base;
+}
+// ── 쿠폰 적용가 (쿠폰 거는 상품: 상품명 키워드 + 개수(팩/개/세트)별 쿠폰 적용 후 금액) ──
+// 쿠팡 판매자 쿠폰은 샵마인 파일(총주문금액·정산예정금액)에 반영이 안 돼서 정상가로 매출이 잡힘
+// (예: 순살갈치 6팩 63,960원). 여기 등록한 쿠폰 적용가로 매출을 잡고, 수수료는 그 금액 × 실제 수수료율로 빠짐
+// → 순이익 = 쿠폰 뺀 실제 정산금 기준. mode 'price' = 쿠폰 적용 후 판매가, 'discount' = 정상가에서 뺄 쿠폰 금액
+const LS_COUPON_PRICE = 'yb_coupon_price';
+function srLoadCouponPrice(){ try{ const a = JSON.parse(localStorage.getItem(LS_COUPON_PRICE)||'[]'); return Array.isArray(a) ? a : []; }catch{ return []; } }
+function srSaveCouponPrice(a){ localStorage.setItem(LS_COUPON_PRICE, JSON.stringify(a||[])); try{ _sbSaveKV('coupon_price', a||[]).catch(()=>{}); }catch(_){} }
+// 옵션에서 개수 뽑기 — "270g 6개" → 6, "4팩" → 4, "2세트 460g" → 2 ("4개입"은 개수 아님)
+function _srCouponCount(o){
+  for (const t of [o.disp_opt, o.option_name, o.select_opt, o.product]) {
+    const m = String(t||'').match(/(\d+)\s*(팩|개|세트|봉|박스|미)(?!입)/);
+    if (m && !/\d+\s*(팩|개|세트)\s*\//.test(String(t||''))) return parseInt(m[1]) || null;
+  }
+  return null;
+}
+function _srCouponRule(o){
+  const list = srLoadCouponPrice();
+  if (!list.length) return null;
+  // 또또(그린켐) B2B 주문은 쿠폰과 무관(단가표 공급가) → 제외
+  if (/^그린켐/.test(String(o.order_no||''))) return null;
+  const name = String(o.product||'') + ' ' + String(o.item_name||'');
+  const aliasRaw = String(o.alias_raw||o.alias||'');
+  for (const r of list) {
+    if (!r || !r.kw) continue;
+    const kws = String(r.kw).split(',').map(x=>x.trim().replace(/\s+/g,'')).filter(Boolean);
+    if (!kws.some(k => name.replace(/\s+/g,'').includes(k))) continue;
+    if (r.alias && !aliasRaw.includes(r.alias)) continue;
+    return r;
+  }
+  return null;
+}
+// 쿠폰 규칙에 맞으면 쿠폰 적용 매출(×수량), 아니면 null
+function _srCouponAmt(o, base){
+  const r = _srCouponRule(o);
+  if (!r) return null;
+  const tiers = r.tiers || {};
+  const n = _srCouponCount(o);
+  const qty = Number(o.qty) || 1;
+  if (!n) return null;
+  const keys = Object.keys(tiers).map(Number).filter(k => k > 0 && Number(tiers[k]) >= 0).sort((a,b)=>b-a);
+  if (!keys.length) return null;
+  let per;
+  if (tiers[n] != null) per = Number(tiers[n]);
+  else {
+    // 표에 없는 개수는 큰 묶음부터 합치고, 남는 건 가장 작은 묶음의 개당 금액으로
+    let left = n; per = 0;
+    for (const k of keys) { while (left >= k) { per += Number(tiers[k]); left -= k; } }
+    if (left > 0) { const k0 = keys[keys.length-1]; per += Number(tiers[k0]) / k0 * left; }
+  }
+  if (r.mode === 'discount') return Math.max(0, Math.round((Number(base)||0) - per * qty));
+  return Math.round(per * qty);
+}
+function _srParseCouponTiers(txt){
+  // "2:22000, 4개:40,000원" 처럼 금액에 천단위 쉼표가 있어도 됨 (개수와 금액 사이엔 : 또는 =)
+  const out = {};
+  const re = /(\d+)\s*(?:팩|개|세트|봉|박스|미)?\s*[:=→]\s*(\d{1,3}(?:,\d{3})+|\d+)/g;
+  let m;
+  while ((m = re.exec(String(txt||'')))) out[parseInt(m[1])] = parseInt(m[2].replace(/,/g,''));
+  return out;
+}
+function srRenderCouponPrice(){
+  const el = document.getElementById('cpList');
+  if (!el) return;
+  const list = srLoadCouponPrice();
+  if (!list.length){ el.innerHTML='<p style="font-size:12px;color:var(--text3)">등록된 쿠폰 적용가가 없습니다.</p>'; return; }
+  el.innerHTML = list.map((r,i)=>{
+    const t = Object.keys(r.tiers||{}).map(Number).sort((a,b)=>a-b).map(k=>`${k}개 ${(Number(r.tiers[k])||0).toLocaleString()}원`).join(' · ');
+    return `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;font-size:12px;flex-wrap:wrap">
+      <span class="code-tag" style="font-size:11px">${escHtml(r.kw)}</span>
+      ${r.alias?`<span style="font-size:10px;background:#eff6ff;color:#2563eb;border:1px solid #bfdbfe;border-radius:10px;padding:1px 7px">별칭: ${escHtml(r.alias)}</span>`:'<span style="font-size:10px;color:var(--text3)">모든 별칭</span>'}
+      <span style="font-size:10px;background:#fef3c7;color:#92400e;border-radius:10px;padding:1px 7px">${r.mode==='discount'?'정상가 − 쿠폰금액':'쿠폰 적용 판매가'}</span>
+      <span style="font-weight:700;color:var(--accent)">${escHtml(t)}</span>
+      <button class="btn btn-sm" style="margin-left:auto;font-size:11px" onclick="srEditCouponPrice(${i})">수정</button>
+      <button class="btn btn-danger btn-sm" style="font-size:11px" onclick="srRemoveCouponPrice(${i})">삭제</button>
+    </div>`; }).join('');
+}
+function srAddCouponPrice(){
+  const kw = (document.getElementById('cpKw').value||'').trim();
+  const alias = (document.getElementById('cpAlias').value||'').trim();
+  const mode = (document.getElementById('cpMode').value||'price');
+  const tiers = _srParseCouponTiers(document.getElementById('cpTiers').value);
+  const err = document.getElementById('cpErr'); err.textContent='';
+  if (!kw){ err.textContent='상품명 키워드를 입력하세요. (예: 순살갈치)'; return; }
+  if (!Object.keys(tiers).length){ err.textContent='개수별 금액을 "2:22000, 4:40000" 형식으로 입력하세요.'; return; }
+  let list = srLoadCouponPrice().filter(r => !(r && String(r.kw).trim()===kw && String(r.alias||'')===alias));
+  list.push({kw, alias, mode, tiers});
+  srSaveCouponPrice(list);
+  ['cpKw','cpAlias','cpTiers'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
+  srRenderCouponPrice();
+  try { if (typeof srRender === 'function' && Array.isArray(allOrders) && allOrders.length) srRender(); } catch(e){}
+  try { if (typeof srRenderProfit === 'function') srRenderProfit(); } catch(e){}
+  _poShowToast('✅ 쿠폰 적용가 저장됨 — 매출보고·매입보고에 바로 반영');
+}
+function srEditCouponPrice(i){
+  const r = srLoadCouponPrice()[i]; if (!r) return;
+  document.getElementById('cpKw').value = r.kw||'';
+  document.getElementById('cpAlias').value = r.alias||'';
+  document.getElementById('cpMode').value = r.mode||'price';
+  document.getElementById('cpTiers').value = Object.keys(r.tiers||{}).map(Number).sort((a,b)=>a-b).map(k=>`${k}:${r.tiers[k]}`).join(', ');
+}
+function srRemoveCouponPrice(i){
+  if(!confirm('이 쿠폰 적용가를 삭제할까요?')) return;
+  const list = srLoadCouponPrice(); list.splice(i,1); srSaveCouponPrice(list);
+  srRenderCouponPrice();
+  try { if (typeof srRender === 'function' && Array.isArray(allOrders) && allOrders.length) srRender(); } catch(e){}
+  try { if (typeof srRenderProfit === 'function') srRenderProfit(); } catch(e){}
 }
 function srRenderSalesOverride(){
   const el = document.getElementById('soList');
