@@ -44,6 +44,27 @@ for (const a of accounts) {
   }
   // 로켓그로스 주문: 쿠팡 창고에서 바로 나가는 주문이라 위 조회에 안 잡힘 → 전용 API 로 5분마다 조회해
   // 새 주문이면 폰 알림 + 매출 보고(로켓그로스 카드)에 쓰도록 저장. 실패해도 일반 주문 수집엔 영향 없음
+  // 로켓그로스 지난 주문 한 번 채우기(서버가 요청했을 때만): 7일씩 나눠 조회 → 알림 없이 저장
+  if (a.platform === "coupang" && typeof state._rg_backfill === "string") {
+    const info: Record<string, unknown> = {};
+    try {
+      let from = new Date(`${state._rg_backfill}T00:00:00+09:00`);
+      let total = 0;
+      while (from < now) {
+        const to = new Date(Math.min(from.getTime() + 6 * 86400_000, now.getTime()));
+        const rows = await fetchRgOrders(account, from, to);
+        if (rows.length) await ingest({ action: "orders", account_id: a.id, orders: rows, quiet: true });
+        total += rows.length;
+        from = new Date(to.getTime() + 86400_000);
+      }
+      info[a.id] = total;
+      console.log(`🚀 ${a.id}: 로켓그로스 지난 주문 ${total}건 채움`);
+    } catch (e) {
+      info[a.id] = `오류: ${(e as Error).message.slice(0, 200)}`;
+      console.log(`⚠️ ${a.id} 로켓그로스 지난 주문: ${(e as Error).message}`);
+    }
+    await ingest({ action: "rg_backfill_done", account_id: a.id, info }).catch(() => {});
+  }
   if (a.platform === "coupang") {
     try {
       const rg = await fetchRgOrders(account, since, now);

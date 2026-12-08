@@ -22,7 +22,8 @@ export function orderMessage(account: Pick<ChannelAccount, "platform" | "store_n
 
 // 이미 저장된 주문은 건너뛰고(on conflict do nothing) 새로 들어간 것만 알림.
 // 처음 켠 계정(last_synced_at 없음)은 과거 주문이 한꺼번에 울리지 않도록 저장만 합니다.
-export async function saveOrders(db: SupabaseClient, account: ChannelAccount, fetched: NormalizedOrder[], now: Date) {
+// quiet: 지난 주문을 한꺼번에 채워 넣을 때(로켓그로스 과거분 등) — 저장만 하고 폰 알림은 안 보냄
+export async function saveOrders(db: SupabaseClient, account: ChannelAccount, fetched: NormalizedOrder[], now: Date, quiet = false) {
   const { data: inserted, error } = fetched.length
     ? await db
       .from("orders")
@@ -47,7 +48,7 @@ export async function saveOrders(db: SupabaseClient, account: ChannelAccount, fe
   }
 
   let pushed = 0;
-  if (fresh.length && account.last_synced_at) {
+  if (fresh.length && account.last_synced_at && !quiet) {
     pushed = await pushToMembers(db, "order", { ...orderMessage(account, fresh), url: "./#orders", tag: `order-${account.id}` });
   }
   await db.from("channel_accounts").update({ last_synced_at: now.toISOString(), last_error: null }).eq("id", account.id);
