@@ -75,6 +75,9 @@ Deno.serve(async (req) => {
     ]);
     const out: Record<string, unknown> = Object.fromEntries((data ?? []).map((r) => [r.id, r.last_synced_at]));
     if (count) out._stock_now = true; // "지금 재고 보기" 요청이 남아 있음
+    // 로켓그로스 지난 주문 한 번 채우기 요청(kv_store 'rg_backfill' = { from: "YYYY-MM-DD", done: false })
+    const { data: bf } = await db.from("kv_store").select("value").eq("key", "rg_backfill").maybeSingle();
+    if (bf?.value?.from && !bf.value.done) out._rg_backfill = bf.value.from;
     return Response.json(out);
   }
 
@@ -102,6 +105,12 @@ Deno.serve(async (req) => {
     return Response.json({ pushed: await pushToMembers(db, "stock", stockMessage(account.store_name, rows)) });
   }
 
+  if (b.action === "rg_backfill_done") {
+    const { data: bf } = await db.from("kv_store").select("value").eq("key", "rg_backfill").maybeSingle();
+    await db.from("kv_store").upsert({ key: "rg_backfill", value: { ...(bf?.value ?? {}), done: true, done_at: new Date().toISOString(), result: { ...(bf?.value?.result ?? {}), ...((b.info as Record<string, unknown>) ?? {}) } } }, { onConflict: "key" });
+    return Response.json({ ok: true });
+  }
+
   if (b.action === "diag") {
     // 함수 로그에만 남김 (상태별 건수 · 연결된 스토어 이름 — 주문 내용은 없음)
     console.log("diag", account.id, JSON.stringify(b.info ?? {}).slice(0, 2000));
@@ -120,7 +129,7 @@ Deno.serve(async (req) => {
       for (const o of noName) o.product_name = byId.get(o.external_item_id.slice(3)) ?? "로켓그로스 상품";
     }
     try {
-      return Response.json(await saveOrders(db, account as ChannelAccount, orders, new Date()));
+      return Response.json(await saveOrders(db, account as ChannelAccount, orders, new Date(), b.quiet === true));
     } catch (e) {
       return Response.json({ error: (e as Error).message }, { status: 500 });
     }
