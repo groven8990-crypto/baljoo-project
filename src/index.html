@@ -3328,6 +3328,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   _sbLoadKV('sales_amt_override').then(remote=>{
     if(Array.isArray(remote)) localStorage.setItem(LS_SALES_OVERRIDE, JSON.stringify(remote));
   }).catch(()=>{});
+  _sbLoadKV('rg_fee').then(remote=>{
+    if(remote && typeof remote==='object' && !Array.isArray(remote)) localStorage.setItem('yb_rg_fee', JSON.stringify(remote));
+  }).catch(()=>{});
   _sbLoadKV('coupon_price').then(remote=>{
     if(Array.isArray(remote)) localStorage.setItem('yb_coupon_price', JSON.stringify(remote));
   }).catch(()=>{});
@@ -13386,7 +13389,7 @@ function switchTab(name){
     if(name==='invoice'){try{if(typeof invRestoreOrder==='function')invRestoreOrder();}catch(e){console.error(e);}try{_invGmailRenderSenderChip();}catch(e){}try{_restoreInvSaveFolder();}catch(e){}try{checkInvImportFolder();}catch(e){console.error(e);}}
     if(name==='recon'){try{reconInitIfNeeded();}catch(e){console.error(e);}}
     if(name==='report'){try{const d=document.getElementById('rptDate');if(d&&!d.value)d.value=_localISO();}catch(e){console.error(e);}}
-    if(name==='salesreport'){try{const d=document.getElementById('srReportDate');if(d)d.value=_localISO();}catch(e){console.error(e);}try{_populateManualOrderVendorList();}catch(e){console.error(e);}try{renderManualB2BList();}catch(e){console.error(e);}try{renderManualSelfList();}catch(e){console.error(e);}try{renderMagnesiumReviewEntryList();}catch(e){console.error(e);}try{renderJikgeoraeOrderList();}catch(e){console.error(e);}try{renderJgCustomerManageList();}catch(e){console.error(e);}}
+    if(name==='salesreport'){try{const d=document.getElementById('srReportDate');if(d)d.value=_localISO();}catch(e){console.error(e);}try{_populateManualOrderVendorList();}catch(e){console.error(e);}try{renderManualB2BList();}catch(e){console.error(e);}try{renderManualSelfList();}catch(e){console.error(e);}try{renderMagnesiumReviewEntryList();}catch(e){console.error(e);}try{renderRgCard();const _rd=document.getElementById('srReportDate');if(_rd&&!_rd._rgBound){_rd._rgBound=true;_rd.addEventListener('change',()=>{try{renderRgCard();}catch(_){}});}}catch(e){console.error(e);}try{renderJikgeoraeOrderList();}catch(e){console.error(e);}try{renderJgCustomerManageList();}catch(e){console.error(e);}}
     if(name==='weeklyreport'){try{const d=document.getElementById('wrAnyDate');if(d)d.value=_localISO();}catch(e){console.error(e);}}
   }catch(e){console.error('switchTab 오류:',e);}
 }
@@ -17420,6 +17423,19 @@ function reconExportXlsx() {
     <div id="mgrEntryList" style="margin-top:10px"></div>
   </div>
   <div class="card">
+    <div class="card-title">🚀 쿠팡 로켓그로스 판매 <span style="font-size:11px;font-weight:400;color:var(--text3)">— 자동 수집 · 보고서에 자동 포함</span>
+      <button class="btn btn-sm" style="float:right;font-size:11px" onclick="rgEnsure(_rgDate(), true)">🔄 새로고침</button></div>
+    <div class="alert alert-info" style="margin-bottom:10px;font-size:12px">로켓그로스(쿠팡 창고 출고) 주문은 샵마인 파일에 없어서 서버가 <b>5분마다 쿠팡에서 직접</b> 받아와요(새 주문은 폰 알림도 와요). 보고일자에 결제된 판매분이 <b>매출 보고서</b>(사업자 표의 "쿠팡 로켓그로스" 줄)와 <b>매입/순이익</b>("마그네슘 (로켓그로스)" 줄)에 자동으로 들어가요. 발주서·지출결의서에는 안 들어가요(쿠팡이 배송).<br>
+      💡 매입단가는 매입/순이익 화면의 그 줄에서 바꿀 수 있어요(비어 있으면 일반 마그네슘 개당 매입단가 사용, 택배비 0원).</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
+      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">판매수수료율(%)</label><input class="inp" id="rgFeePct" type="number" step="0.1" style="width:110px;font-size:12px"></div>
+      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">개당 물류비(입출고·배송, 원)</label><input class="inp" id="rgPerUnit" type="number" step="1" style="width:150px;font-size:12px"></div>
+      <label style="display:flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;padding-bottom:8px"><input type="checkbox" id="rgOn"> 보고서에 포함</label>
+      <button class="btn btn-primary btn-sm" onclick="rgSaveSettings()" style="height:34px">저장</button>
+    </div>
+    <div id="rgList"></div>
+  </div>
+  <div class="card">
     <div class="card-title">🏷️ 상품명 별칭 관리</div>
     <div class="alert alert-info" style="margin-bottom:10px;font-size:12px">
       보고서에 상품명이 잘려서 이상하게 나올 때 (예: "남성 기능성 다" → "다이얼 안전화") 직접 등록하세요.<br>
@@ -19696,9 +19712,9 @@ function _srSalesAmt(o){
 // 쿠팡 판매자 쿠폰은 샵마인 파일(총주문금액·정산예정금액)에 반영이 안 돼서 정상가로 매출이 잡힘
 // (예: 순살갈치 6팩 63,960원). 여기 등록한 쿠폰 적용가로 매출을 잡고, 수수료는 그 금액 × 실제 수수료율로 빠짐
 // → 순이익 = 쿠폰 뺀 실제 정산금 기준. mode 'price' = 쿠폰 적용 후 판매가, 'discount' = 정상가에서 뺄 쿠폰 금액
-const LS_COUPON_PRICE = 'yb_coupon_price';
-function srLoadCouponPrice(){ try{ const a = JSON.parse(localStorage.getItem(LS_COUPON_PRICE)||'[]'); return Array.isArray(a) ? a : []; }catch{ return []; } }
-function srSaveCouponPrice(a){ localStorage.setItem(LS_COUPON_PRICE, JSON.stringify(a||[])); try{ _sbSaveKV('coupon_price', a||[]).catch(()=>{}); }catch(_){} }
+var LS_COUPON_PRICE = 'yb_coupon_price';
+function srLoadCouponPrice(){ try{ const a = JSON.parse(localStorage.getItem('yb_coupon_price')||'[]'); return Array.isArray(a) ? a : []; }catch{ return []; } }
+function srSaveCouponPrice(a){ localStorage.setItem('yb_coupon_price', JSON.stringify(a||[])); try{ _sbSaveKV('coupon_price', a||[]).catch(()=>{}); }catch(_){} }
 // 옵션에서 개수 뽑기 — "270g 6개" → 6, "4팩" → 4, "2세트 460g" → 2 ("4개입"은 개수 아님)
 function _srCouponCount(o){
   for (const t of [o.disp_opt, o.option_name, o.select_opt, o.product]) {
@@ -19748,10 +19764,10 @@ function _srCouponAmt(o, base){
 // 오라클 서버 수집기가 쿠팡 주문을 받을 때 판매자 부담 쿠폰(즉시할인·다운로드 쿠폰) 금액도 저장함(서버 orders.discount).
 // 매출 계산 때 쿠팡 주문번호로 조회해서 "파일 금액 − 쿠폰"으로 잡음 → 쿠폰가를 따로 적을 필요 없음.
 // 뻥튀기·마그네슘·목전지는 기존에 확인한 고정 판매가를 그대로 씀
-const _cpDisc = {};            // 주문번호 → [{product_name, option_name, qty, amount, discount, has_detail}]
-let _cpRecent = null;          // 최근 60일 상품·옵션·단가별 쿠폰액 (주문번호로 못 찾은 예전 주문용)
-const _cpAsked = new Set(), _cpPending = new Set();
-let _cpTimer = null, _cpRecentAsked = false;
+var _cpDisc = {};            // 주문번호 → [{product_name, option_name, qty, amount, discount, has_detail}]
+var _cpRecent = null;          // 최근 60일 상품·옵션·단가별 쿠폰액 (주문번호로 못 찾은 예전 주문용)
+var _cpAsked = new Set(), _cpPending = new Set();
+var _cpTimer = null, _cpRecentAsked = false;
 function _cpNorm(t){ return String(t||'').replace(/[\s\[\]\(\),\/]+/g,'').toLowerCase(); }
 function _cpNameLike(a, b){
   const x = _cpNorm(a), y = _cpNorm(b);
@@ -19802,6 +19818,7 @@ async function _cpFlush(){
 }
 // 쿠폰 뺀 매출 {amt, exact} — exact: 이 주문 자체의 쿠폰 금액을 찾음 / 아니면 최근 같은 상품·단가 주문 기준. 모르면 null
 function _cpApiSales(o, base){
+  if (!_cpDisc || !_cpAsked) return null;  // 페이지 앞부분에서 먼저 불린 경우(아직 초기화 전)
   if (!_cpEligible(o)) return null;
   const no = String(o.order_no||'').trim();
   if (!no) return null;
@@ -21941,6 +21958,157 @@ function renderMagnesiumReviewEntryList(){
     </div>`;
   }).join('');
 }
+// ── 🚀 쿠팡 로켓그로스 판매 (자동 수집) ──
+// 로켓그로스는 쿠팡 창고에서 바로 나가서 샵마인 파일·발주서에 안 잡힘. 오라클 서버 수집기가 5분마다 쿠팡
+// 로켓그로스 주문 API로 받아 서버(orders, status 'RG')에 저장 → 여기서 보고일자(결제일, 한국시간)분을 불러와
+// ① 매출 보고서 사업자 표에 "쿠팡 로켓그로스" 플랫폼 줄로, ② 매입/순이익에 "마그네슘 (로켓그로스)" 줄로 넣음.
+// allOrders에는 안 넣음 → 발주서·지출결의서에는 절대 안 섞임(쿠팡이 배송하니까).
+// 수수료: 판매수수료율(%) + 개당 물류비(입출고·배송, 원)를 카드에서 지정(쿠팡 정산서 보고 맞추면 됨).
+// 매입단가: 매입/순이익 화면에서 이 줄에 직접 넣거나, 비어 있으면 같은 사업자 일반 마그네슘 줄의 개당 매입단가를 씀. 택배비 0
+function rgLoadFee(){
+  try { const v = JSON.parse(localStorage.getItem('yb_rg_fee')||'null'); if (v && typeof v === 'object') return { pct: Number(v.pct)||0, perUnit: Number(v.perUnit)||0, on: v.on !== false }; } catch(_){}
+  return { pct: 12, perUnit: 0, on: true };
+}
+function rgSaveFee(v){ try{ localStorage.setItem('yb_rg_fee', JSON.stringify(v)); }catch(_){} try{ _sbSaveKV('rg_fee', v).catch(()=>{}); }catch(_){} }
+var _rgCache = {};   // 날짜 → { rows, at, err, loading }
+function _rgDate(){ const el = document.getElementById('srReportDate'); return (el && el.value) || _localISO(); }
+// 쿠팡 계정 → 사업자 (coupang-lotto = 로또상회 = 그로븐, coupang-jakku = 자꾸가게 = 옐로우브릿지)
+function _rgBiz(accountId){ return /lotto|로또/i.test(String(accountId||'')) ? '그로븐' : '옐로우브릿지'; }
+// 옵션 이름에서 묶음 수: "…120정 3종 4개월분 2개 120정" → 2 ("4개월분"은 제외)
+function _rgUnitsPer(name){ const m = [...String(name||'').matchAll(/(\d+)\s*개(?!월|입)/g)].pop(); return m ? Math.max(1, parseInt(m[1])||1) : 1; }
+function _rgSalesOf(r){ return Math.max(0, (Number(r.amount)||0) - (Number(r.discount)||0)); }
+function rgRows(date){ if (!_rgCache) return []; const c = _rgCache[date || _rgDate()]; return (c && Array.isArray(c.rows)) ? c.rows : []; }
+// 필요하면 서버에서 불러옴(오늘 날짜는 5분 지나면 다시) — 불러온 뒤 보고서·카드 다시 그림
+function rgEnsure(date, force){
+  if (!_rgCache) return;
+  date = date || _rgDate();
+  const c = _rgCache[date];
+  if (c && c.loading) return;
+  const stale = !c || force || (date === _localISO() && Date.now() - (c.at||0) > 5*60*1000);
+  if (stale) rgFetch(date);
+}
+async function rgFetch(date){
+  const prev = _rgCache[date];
+  _rgCache[date] = Object.assign({}, prev || {}, { loading: true });
+  let rows = prev && prev.rows, err = '';
+  try {
+    const r = await fetch(_SB_URL + '/rest/v1/rpc/rg_sales', { method:'POST', headers: Object.assign({'Content-Type':'application/json'}, _sbH()), body: JSON.stringify({ d: date }) });
+    if (r.ok) rows = (await r.json()) || []; else err = '서버 응답 ' + r.status;
+  } catch(e) { err = '연결 실패'; }
+  const changed = JSON.stringify(rows||[]) !== JSON.stringify((prev && prev.rows) || []);
+  _rgCache[date] = { rows: rows || [], at: Date.now(), err, loading: false };
+  try { renderRgCard(); } catch(_){}
+  if (changed && date === _rgDate()) _rgRerender();
+}
+function _rgRerender(){
+  try {
+    const rpt = document.getElementById('srReport');
+    if (rpt && rpt.innerHTML.trim() && typeof srRender === 'function' && Array.isArray(allOrders) && allOrders.length) { srRender(); return; }
+    const pp = document.getElementById('srProfitPanel');
+    if (pp && pp.innerHTML.trim() && typeof srRenderProfitPanel === 'function') srRenderProfitPanel(Array.isArray(allOrders) ? allOrders : []);
+  } catch(_){}
+}
+// 매출 보고서 사업자 집계(srAggregate 결과)에 로켓그로스분을 "쿠팡 로켓그로스" 플랫폼 + 마그네슘 제품으로 더함
+function _rgInjectAgg(agg, biz, date){
+  if (!agg || !rgLoadFee().on) return;
+  const rows = rgRows(date).filter(r => _rgBiz(r.account_id) === biz);
+  if (!rows.length) return;
+  let cnt = 0, sales = 0;
+  for (const r of rows) { cnt++; sales += _rgSalesOf(r); }
+  const P = '쿠팡 로켓그로스';
+  agg.platMap[P] = agg.platMap[P] || { count:0, sales:0, comp:{} };
+  agg.platMap[P].count += cnt; agg.platMap[P].sales += sales;
+  const N = '마그네슘';
+  agg.prodMap[N] = agg.prodMap[N] || { count:0, sales:0, rawNames:new Set(), comp:{} };
+  agg.prodMap[N].count += cnt; agg.prodMap[N].sales += sales;
+  agg.regCount += cnt; agg.regSales += sales; agg.totalSales += sales; agg.count += cnt;
+  agg.rg = { count: cnt, sales };
+}
+// 같은 사업자 일반 마그네슘 줄에 넣어둔 개당 매입단가(가장 작은 값 = 1개 기준) → 없으면 매입단가표
+function _rgDefaultUnit(db, biz){
+  let best = 0;
+  for (const [k, v] of Object.entries(db||{})) {
+    if (!k.startsWith(biz + '|마그네슘|')) continue;
+    const u = Number(v && v.unit) || 0;
+    if (u > 0 && (!best || u < best)) best = u;
+  }
+  if (best) return best;
+  try { return priceLookupCost('마그네슘', '마그네슘') || 0; } catch(_) { return 0; }
+}
+function _rgDefaultTaxable(db, biz){
+  for (const [k, v] of Object.entries(db||{})) if (k.startsWith(biz + '|마그네슘|') && v && v.taxable != null) return !!v.taxable;
+  return biz !== '그로븐';
+}
+// 매입/순이익 행 (srBuildProfitRows가 allOrders로 불릴 때만 붙음)
+function _rgProfitRows(db){
+  const f = rgLoadFee();
+  if (!f.on) return [];
+  const rows = rgRows(_rgDate());
+  const out = {};
+  for (const r of rows) {
+    const biz = _rgBiz(r.account_id), per = _rgUnitsPer(r.name), opt = per + '개';
+    const key = 'rg|' + biz + '|마그네슘|' + opt;
+    if (!out[key]) {
+      const saved = (db && db[key]) || {};
+      const defUnit = _rgDefaultUnit(db, biz);
+      out[key] = { key, brand: biz, vendor: '마그네슘', detailVendor: '쿠팡 로켓그로스', isB2B: false, isRG: true,
+        item: '마그네슘 (로켓그로스)', option: opt, count: 0, qtySum: 0, reviewCount: 0, reviewQty: 0, sales: 0, fee: 0, orderDetail: [],
+        unit: Number(saved.unit) || defUnit || 0, unitFromTable: !Number(saved.unit) && !!defUnit, reviewUnit: 0,
+        shipFee: Number(saved.shipFee) || 0, shipTiers: [], consol: 0,
+        taxable: saved.taxable != null ? !!saved.taxable : _rgDefaultTaxable(db, biz) };
+    }
+    const row = out[key], qty = Number(r.qty) || 1, units = per * qty, amt = _rgSalesOf(r);
+    const feeAmt = Math.round(amt * (f.pct/100)) + Math.round(f.perUnit * units);
+    row.count++; row.qtySum += units; row.sales += amt; row.fee += feeAmt;
+    const t = r.paid_at ? new Date(r.paid_at).toLocaleTimeString('ko-KR', { hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul' }) : '';
+    row.orderDetail.push({ recv_name: '로켓그로스 ' + t, ship_key: '', order_no: 'RG' + r.external_order_id, qty, units, salesAmt: amt, feeRate: amt > 0 ? feeAmt / amt : 0, isReview: false });
+  }
+  return Object.values(out);
+}
+function rgSaveSettings(){
+  const pct = parseFloat(document.getElementById('rgFeePct').value);
+  const perUnit = parseFloat(document.getElementById('rgPerUnit').value);
+  const on = !!document.getElementById('rgOn').checked;
+  rgSaveFee({ pct: isNaN(pct) ? 12 : pct, perUnit: isNaN(perUnit) ? 0 : perUnit, on });
+  renderRgCard();
+  _rgRerender();
+  if (typeof _poShowToast === 'function') _poShowToast('✅ 로켓그로스 설정 저장 — 보고서에 바로 반영');
+}
+function renderRgCard(){
+  const el = document.getElementById('rgList');
+  if (!el) return;
+  const f = rgLoadFee();
+  const set = (id, v, prop) => { const e = document.getElementById(id); if (e && document.activeElement !== e) e[prop||'value'] = v; };
+  set('rgFeePct', f.pct); set('rgPerUnit', f.perUnit); set('rgOn', f.on, 'checked');
+  const date = _rgDate();
+  rgEnsure(date);
+  const c = _rgCache[date] || {};
+  const dm = date.match(/(\d{4})-(\d{2})-(\d{2})/);
+  const dLabel = dm ? `${parseInt(dm[2])}/${parseInt(dm[3])}` : date;
+  if (c.loading && !c.rows) { el.innerHTML = '<p style="font-size:12px;color:var(--text3)">불러오는 중…</p>'; return; }
+  if (c.err && !(c.rows||[]).length) { el.innerHTML = `<p style="font-size:12px;color:var(--danger)">로켓그로스 판매를 못 불러왔어요 (${escHtml(c.err)}) — 🔄 새로고침을 눌러 다시 시도하세요.</p>`; return; }
+  const rows = c.rows || [];
+  if (!rows.length) { el.innerHTML = `<p style="font-size:12px;color:var(--text3)">${dLabel} 로켓그로스 판매가 아직 없어요. (서버가 5분마다 자동으로 받아와요)</p>`; return; }
+  const byOpt = {};
+  let tCnt = 0, tUnits = 0, tSales = 0, tFee = 0;
+  for (const r of rows) {
+    const per = _rgUnitsPer(r.name), qty = Number(r.qty)||1, amt = _rgSalesOf(r), units = per*qty;
+    const k = _rgBiz(r.account_id) + ' · ' + per + '개';
+    (byOpt[k] = byOpt[k] || { cnt:0, units:0, sales:0 });
+    byOpt[k].cnt++; byOpt[k].units += units; byOpt[k].sales += amt;
+    tCnt++; tUnits += units; tSales += amt; tFee += Math.round(amt*(f.pct/100)) + Math.round(f.perUnit*units);
+  }
+  const lines = rows.map(r => {
+    const t = r.paid_at ? new Date(r.paid_at).toLocaleTimeString('ko-KR', { hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul' }) : '';
+    const disc = Number(r.discount)||0;
+    return `<tr><td style="padding:5px 8px;color:var(--text3)">${escHtml(t)}</td><td style="padding:5px 8px">${escHtml(_rgBiz(r.account_id))}</td><td style="padding:5px 8px">${escHtml(r.name||'')}</td><td style="padding:5px 8px;text-align:right">${(Number(r.qty)||1)}</td><td style="padding:5px 8px;text-align:right">${_rgSalesOf(r).toLocaleString()}원${disc?`<div style="font-size:10px;color:var(--text3)">쿠폰 -${disc.toLocaleString()}</div>`:''}</td></tr>`;
+  }).join('');
+  const sum = Object.entries(byOpt).map(([k,v]) => `<span style="display:inline-block;margin:0 10px 4px 0">${escHtml(k)} <b>${v.cnt}건</b> (${v.units}개) ${v.sales.toLocaleString()}원</span>`).join('');
+  el.innerHTML = `
+    <div style="font-size:12px;margin-bottom:6px"><b>${dLabel} 합계: ${tCnt}건 · ${tUnits}개 · 매출 ${tSales.toLocaleString()}원</b> <span style="color:var(--text3)">· 수수료·물류비 약 ${tFee.toLocaleString()}원</span>${f.on?'':' <span style="color:var(--warn)">(보고서 포함 꺼짐)</span>'}</div>
+    <div style="font-size:12px;color:var(--text2);margin-bottom:6px">${sum}</div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:var(--bg2,#f8fafc)"><th style="padding:5px 8px;text-align:left">결제</th><th style="padding:5px 8px;text-align:left">사업자</th><th style="padding:5px 8px;text-align:left">상품</th><th style="padding:5px 8px;text-align:right">수량</th><th style="padding:5px 8px;text-align:right">매출</th></tr></thead><tbody>${lines}</tbody></table>`;
+}
 // 매출 보고서(srBrandSection) 안에 끼워 넣을 섹션 — 사업자(co)별로 그 사업자의 입력분만 집계.
 // 실제 주문(allOrders)과는 완전히 별개 데이터라 총 매출액/플랫폼별 표에는 안 섞이고, 이
 // 카드로만 따로 보여줌 — 역마진(음수)이어도 다른 집계를 오염시키지 않도록 함
@@ -22197,6 +22365,8 @@ function srRender(){
   const gr=allOrders.filter(o=>srBrand(o.alias)==='grobn');
   const yb=allOrders.filter(o=>srBrand(o.alias)==='yb');
   const grAgg=srAggregate(gr), ybAgg=srAggregate(yb);
+  // 쿠팡 로켓그로스(쿠팡 창고 출고) 판매분 — 서버에서 받아둔 보고일자분을 사업자별로 더함 (발주서엔 안 들어감)
+  try { _rgInjectAgg(grAgg, '그로븐', _rgDate()); _rgInjectAgg(ybAgg, '옐로우브릿지', _rgDate()); rgEnsure(_rgDate()); } catch(e) { console.warn('로켓그로스 집계 실패', e); }
   const dnAgg=srAggregateDinette(srDinetteRows);
   // 마그네슘 리뷰/샘플 수기입력도 자사 매출로 같이 잡아야 함(실제 주문 데이터는 아니지만
   // 결제금액이 실제로 들어오는 자사 쿠팡 판매분이라) — 역마진(음수)이면 총 매출액도 그만큼
@@ -22706,6 +22876,10 @@ function srBuildProfitRows(orders){
     } else {
       map[dr.key] = dr;
     }
+  }
+  // 쿠팡 로켓그로스 판매분 — 전체 주문(allOrders)으로 계산할 때만 붙임(발주처별 지출결의서 계산 등엔 안 섞임)
+  if (orders === allOrders && typeof _rgProfitRows === 'function') {
+    try { for (const rr of _rgProfitRows(db)) map[rr.key] = rr; rgEnsure(_rgDate()); } catch(e) { console.warn('로켓그로스 매입행 실패', e); }
   }
   // 파생 계산
   const ovDB = srLoadOverridesDB();

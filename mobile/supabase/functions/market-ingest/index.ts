@@ -111,6 +111,14 @@ Deno.serve(async (req) => {
   if (b.action === "orders") {
     const orders = (Array.isArray(b.orders) ? b.orders : []).slice(0, 2000)
       .map((o) => clean(o as Record<string, unknown>)).filter((o): o is NormalizedOrder => !!o);
+    // 로켓그로스 주문에 상품명이 없으면 재고 조회 때 저장해 둔 옵션 이름(rg_stock)으로 채움 (알림 문구용)
+    const noName = orders.filter((o) => o.status === "RG" && !o.product_name && o.external_item_id.startsWith("rg-"));
+    if (noName.length) {
+      const { data: names } = await db.from("rg_stock").select("vendor_item_id, name")
+        .in("vendor_item_id", noName.map((o) => o.external_item_id.slice(3)));
+      const byId = new Map((names ?? []).map((n) => [String(n.vendor_item_id), n.name as string]));
+      for (const o of noName) o.product_name = byId.get(o.external_item_id.slice(3)) ?? "로켓그로스 상품";
+    }
     try {
       return Response.json(await saveOrders(db, account as ChannelAccount, orders, new Date()));
     } catch (e) {
