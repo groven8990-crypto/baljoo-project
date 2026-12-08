@@ -68,7 +68,7 @@ function render() {
       <div class="row"><span class="name" data-f="name"></span><span class="amt" data-f="amt"></span></div>
       <span class="meta" data-f="meta"></span>`;
     const set = (f, v) => { c.querySelector(`[data-f="${f}"]`).textContent = v; };
-    set('store', storeLabel(o));
+    set('store', storeLabel(o) + (o.status === 'RG' ? ' · 로켓그로스' : ''));
     set('time', time);
     set('name', [o.product_name, o.option_name].filter(Boolean).join(' · '));
     set('amt', `${won(o.amount)}원`);

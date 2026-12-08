@@ -28,7 +28,6 @@ export async function authorization(accessKey: string, secretKey: string, method
   return `CEA algorithm=HmacSHA256, access-key=${accessKey}, signed-date=${dt}, signature=${signature}`;
 }
 
-// KST 날짜 yyyy-MM-dd
 // 판매자가 부담하는 쿠폰 할인액 = 즉시할인 쿠폰 + 다운로드 쿠폰. 두 칸이 없으면 전체 할인액 − 쿠팡 부담 할인액.
 // (쿠팡 부담 할인은 정산금에서 안 빠지므로 제외) orderPrice 는 쿠폰 빼기 전 금액이라 매출 = orderPrice − 이 값
 // deno-lint-ignore no-explicit-any
@@ -47,6 +46,7 @@ function priceDetail(item: any): Record<string, number> {
   return out;
 }
 
+// KST 날짜 yyyy-MM-dd
 function kstDay(d: Date): string {
   return new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
 }
@@ -154,3 +154,76 @@ export async function fetchRgStock(account: { secret_ref: string }, keyword: str
   }
   return out;
 }
+
+// ── 로켓그로스 주문 ─────────────────────────────────────────
+// 로켓그로스는 쿠팡 창고에서 바로 나가서 일반 발주서 조회(ordersheets)에 안 잡힘 → 전용 주문 API(결제일 기준)로 조회.
+// 응답 칸 이름이 문서·버전마다 조금씩 달라 후보를 여러 개 보고, 금액·수량 원본 숫자는 price_detail 에 그대로 남겨 검증에 씀.
+// 저장할 때 status 는 "RG", external_item_id 는 "rg-<옵션ID>" 로 일반 주문과 구분합니다.
+function kstYmd(d: Date): string {
+  const k = new Date(d.getTime() + 9 * 3600_000);
+  return `${k.getUTCFullYear()}${pad(k.getUTCMonth() + 1)}${pad(k.getUTCDate())}`;
+}
+// 결제 시각: 숫자(밀리초) · "2026-12-08T10:11:12" · "2026-12-08 10:11:12" 모두 받음 (시간대 없으면 한국 시간)
+function toIso(v: unknown): string | null {
+  if (v == null || v === "") return null;
+  if (typeof v === "number" || /^\d{10,13}$/.test(String(v))) {
+    const n = Number(v);
+    return new Date(n < 1e12 ? n * 1000 : n).toISOString();
+  }
+  const s = String(v).trim().replace(" ", "T");
+  return /[zZ]|[+-]\d{2}:?\d{2}$/.test(s) ? s : `${s}+09:00`;
+}
+// deno-lint-ignore no-explicit-any
+function rgDetail(item: any, order: any): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const src of [order, item]) {
+    for (const [k, v] of Object.entries(src ?? {})) {
+      if (typeof v === "object" || v == null || v === "" || !Number.isFinite(Number(v))) continue;
+      if (/id$|Id$|date|Date|At$/.test(k)) continue;
+      out[k] = Number(v);
+    }
+  }
+  return out;
+}
+
+export const fetchRgOrders: Adapter = async (account, since, now) => {
+  const ref = account.secret_ref;
+  const vendorId = secret(`COUPANG_${ref}_VENDOR_ID`);
+  const path = `/v2/providers/rg_open_api/apis/api/v1/vendors/${vendorId}/rg/orders`;
+  const out: NormalizedOrder[] = [];
+  let nextToken = "";
+  let guard = 0;
+  do {
+    const p = new URLSearchParams({ paidDateFrom: kstYmd(since), paidDateTo: kstYmd(now) });
+    if (nextToken) p.set("nextToken", nextToken);
+    const body = await cpGet(ref, path, p);
+    for (const o of body.data ?? []) {
+      if (o?.orderId == null && o?.id == null) continue;
+      const items = Array.isArray(o.orderItems) && o.orderItems.length ? o.orderItems : [o];
+      items.forEach((it: Record<string, unknown>, i: number) => {
+        const qty = Math.max(1, Math.round(Number(it.salesQuantity ?? it.quantity ?? it.shippingCount ?? it.orderQuantity ?? 1) || 1));
+        const unit = Number(it.unitSalesPrice ?? it.salesPrice ?? 0);
+        const amount = Number(it.orderPrice ?? it.totalPrice ?? 0) || unit * qty;
+        const vid = it.vendorItemId ?? it.vendorItemPackageId ?? `${i}`;
+        const paid = toIso(o.paidAt ?? o.paidDate ?? o.orderedAt ?? it.paidAt);
+        out.push({
+          external_order_id: String(o.orderId ?? o.id),
+          external_item_id: `rg-${vid}`,
+          status: "RG",
+          ordered_at: toIso(o.orderedAt) ?? paid,
+          paid_at: paid,
+          product_name: (it.productName ?? it.vendorItemName ?? it.sellerProductName ?? it.itemName ?? null) as string | null,
+          option_name: (it.vendorItemName ?? it.itemName ?? null) as string | null,
+          qty,
+          amount: Math.round(amount),
+          buyer_masked: null,
+          receiver_region: null,
+          discount: sellerDiscount(it),
+          price_detail: rgDetail(it, o),
+        });
+      });
+    }
+    nextToken = String(body.nextToken ?? "").trim();
+  } while (nextToken && ++guard < 50);
+  return out;
+};

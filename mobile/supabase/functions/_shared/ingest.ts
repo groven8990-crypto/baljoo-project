@@ -9,10 +9,12 @@ export const PLATFORM_LABEL: Record<string, string> = { coupang: "쿠팡", naver
 const won = (n: number) => n.toLocaleString("ko-KR");
 
 export function orderMessage(account: Pick<ChannelAccount, "platform" | "store_name">, rows: NormalizedOrder[]) {
-  const head = `[${PLATFORM_LABEL[account.platform] ?? account.platform}-${account.store_name}]`;
+  // 로켓그로스(쿠팡 창고 출고) 주문은 따로 표시 — 발주 안 넣어도 되는 주문이라 구분이 필요함
+  const rg = rows.length > 0 && rows.every((r) => r.status === "RG");
+  const head = `[${PLATFORM_LABEL[account.platform] ?? account.platform}${rg ? " 로켓그로스" : ""}-${account.store_name}]`;
   const total = rows.reduce((a, r) => a + r.amount, 0);
   const first = rows[0];
-  const item = [first.product_name, first.option_name].filter(Boolean).join(" ");
+  const item = [first.product_name, first.option_name !== first.product_name ? first.option_name : null].filter(Boolean).join(" ");
   return rows.length === 1
     ? { title: `${head} 신규 주문`, body: `${item} ${first.qty}개 · ${won(total)}원` }
     : { title: `${head} 신규 주문 ${rows.length}건`, body: `${item} 외 ${rows.length - 1}건 · 합계 ${won(total)}원` };

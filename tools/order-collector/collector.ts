@@ -1,7 +1,7 @@
 // 오라클 무료 서버(고정 IP)에서 5분마다 실행: 쿠팡 · 네이버 새 주문을 조회해 발주 알리미 서버로 보냅니다.
 // 저장 · 중복 제거 · 폰 알림은 서버(market-ingest)가 합니다.
 // 설정: /etc/baljoo/accounts.json (계정 목록), /etc/baljoo/env (연동 키 · 쇼핑몰 키, systemd 가 환경변수로 넣어 줌)
-import { fetchCoupang, fetchRgStock } from "./shared/coupang.ts";
+import { fetchCoupang, fetchRgOrders, fetchRgStock } from "./shared/coupang.ts";
 import { fetchNaver } from "./shared/naver.ts";
 import { Adapter, ChannelAccount, secret } from "./shared/types.ts";
 
@@ -41,6 +41,20 @@ for (const a of accounts) {
     const msg = (e as Error).message;
     console.log(`⚠️ ${a.id}: ${msg}`);
     await ingest({ action: "error", account_id: a.id, error: msg }).catch(() => {});
+  }
+  // 로켓그로스 주문: 쿠팡 창고에서 바로 나가는 주문이라 위 조회에 안 잡힘 → 전용 API 로 5분마다 조회해
+  // 새 주문이면 폰 알림 + 매출 보고(로켓그로스 카드)에 쓰도록 저장. 실패해도 일반 주문 수집엔 영향 없음
+  if (a.platform === "coupang") {
+    try {
+      const rg = await fetchRgOrders(account, since, now);
+      if (rg.length) {
+        const r = await ingest({ action: "orders", account_id: a.id, orders: rg });
+        console.log(`🚀 ${a.id}: 로켓그로스 조회 ${r.fetched}건 · 새 주문 ${r.new}건 · 알림 ${r.pushed}명`);
+      }
+    } catch (e) {
+      console.log(`⚠️ ${a.id} 로켓그로스 주문: ${(e as Error).message}`);
+      await ingest({ action: "diag", account_id: a.id, info: { rg_orders_error: (e as Error).message.slice(0, 300) } }).catch(() => {});
+    }
   }
   // 로켓그로스 마그네슘 재고: 매일 오전 9시 · 오후 5시(한국 시간) 회차에만 폰으로 보냄
   const kst = new Date(now.getTime() + 9 * 3600_000);
