@@ -47,6 +47,11 @@ for (const a of accounts) {
   if (a.platform === "coupang") {
     try {
       const rg = await fetchRgOrders(account, since, now);
+      // 하루 2번(오전 9시 · 오후 5시 회차) 조회 건수를 진단 기록으로 남김 — 판매가 없어서 0건인지 확인용
+      const kstH = new Date(now.getTime() + 9 * 3600_000);
+      if ([9, 17].includes(kstH.getUTCHours()) && kstH.getUTCMinutes() < 5) {
+        await ingest({ action: "diag", account_id: a.id, info: { rg_orders_today: rg.length } }).catch(() => {});
+      }
       if (rg.length) {
         const r = await ingest({ action: "orders", account_id: a.id, orders: rg });
         console.log(`🚀 ${a.id}: 로켓그로스 조회 ${r.fetched}건 · 새 주문 ${r.new}건 · 알림 ${r.pushed}명`);

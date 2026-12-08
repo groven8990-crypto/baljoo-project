@@ -197,6 +197,10 @@ export const fetchRgOrders: Adapter = async (account, since, now) => {
     const p = new URLSearchParams({ paidDateFrom: kstYmd(since), paidDateTo: kstYmd(now) });
     if (nextToken) p.set("nextToken", nextToken);
     const body = await cpGet(ref, path, p);
+    // 응답 모양이 예상과 다르면(목록이 data 배열이 아님) 조용히 0건으로 넘어가지 않게 오류로 알림 → 수집기가 진단 기록을 남김
+    if (body?.data != null && !Array.isArray(body.data)) {
+      throw new Error(`로켓그로스 주문 응답 형식 확인 필요: data 안 칸 = ${Object.keys(body.data).slice(0, 10).join(",")}`);
+    }
     for (const o of body.data ?? []) {
       if (o?.orderId == null && o?.id == null) continue;
       const items = Array.isArray(o.orderItems) && o.orderItems.length ? o.orderItems : [o];
