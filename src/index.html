@@ -3328,6 +3328,14 @@ document.addEventListener('DOMContentLoaded',()=>{
   _sbLoadKV('sales_amt_override').then(remote=>{
     if(Array.isArray(remote)) localStorage.setItem(LS_SALES_OVERRIDE, JSON.stringify(remote));
   }).catch(()=>{});
+  _sbLoadKV('rg_report_cutoffs').then(remote=>{
+    if(!remote || typeof remote!=='object' || Array.isArray(remote)) return;
+    let local={}; try{ local=JSON.parse(localStorage.getItem('yb_rg_cutoffs')||'{}')||{}; }catch(_){}
+    const merged=Object.assign({}, remote);
+    for(const [d,t] of Object.entries(local)) if(!merged[d] || Date.parse(t) < Date.parse(merged[d])) merged[d]=t;
+    localStorage.setItem('yb_rg_cutoffs', JSON.stringify(merged));
+    if(JSON.stringify(merged)!==JSON.stringify(remote)) _sbSaveKV('rg_report_cutoffs', merged).catch(()=>{});
+  }).catch(()=>{});
   _sbLoadKV('rg_fee').then(remote=>{
     if(remote && typeof remote==='object' && !Array.isArray(remote)) localStorage.setItem('yb_rg_fee', JSON.stringify(remote));
   }).catch(()=>{});
@@ -17227,11 +17235,12 @@ function reconExportXlsx() {
   <div class="card">
     <div class="card-title">🚀 쿠팡 로켓그로스 판매 <span style="font-size:11px;font-weight:400;color:var(--text3)">— 자동 수집 · 보고서에 자동 포함</span>
       <button class="btn btn-sm" style="float:right;font-size:11px" onclick="rgRefresh()">🔄 새로고침</button></div>
-    <div class="alert alert-info" style="margin-bottom:10px;font-size:12px">아래에 <b>최근 14일</b> 로켓그로스 판매가 날짜별로 떠요. 보고서에는 <b>보고일자</b>(위 날짜 칸)와 같은 날 판매분만 들어가요 — 다른 날짜는 그 줄의 <b>📅 이 날짜로 보고</b>를 누르세요.<br>로켓그로스(쿠팡 창고 출고) 주문은 샵마인 파일에 없어서 서버가 <b>5분마다 쿠팡에서 직접</b> 받아와요(새 주문은 폰 알림도 와요). 보고일자에 결제된 판매분이 <b>매출 보고서</b>(사업자 표의 "쿠팡 로켓그로스" 줄)와 <b>매입/순이익</b>("마그네슘 (로켓그로스)" 줄)에 자동으로 들어가요. 발주서·지출결의서에는 안 들어가요(쿠팡이 배송).<br>
+    <div class="alert alert-info" style="margin-bottom:10px;font-size:12px">아래에 최근 로켓그로스 판매가 <b>들어갈 보고일자별로</b> 떠요. 날짜는 자정이 아니라 <b>보고서 이미지(PNG)를 받은 시각</b>으로 나눠요 — 받은 뒤에 결제된 판매는 <b>다음 날 보고</b>로 넘어가요(보고서를 안 받은 날은 기본 마감 시각 기준). 다른 날짜는 그 줄의 <b>📅 이 날짜로 보고</b>를 누르세요.<br>로켓그로스(쿠팡 창고 출고) 주문은 샵마인 파일에 없어서 서버가 <b>5분마다 쿠팡에서 직접</b> 받아와요(새 주문은 폰 알림도 와요). 보고일자에 결제된 판매분이 <b>매출 보고서</b>(사업자 표의 "쿠팡 로켓그로스" 줄)와 <b>매입/순이익</b>("마그네슘 (로켓그로스)" 줄)에 자동으로 들어가요. 발주서·지출결의서에는 안 들어가요(쿠팡이 배송).<br>
       💡 매입단가는 매입/순이익 화면의 그 줄에서 바꿀 수 있어요(비어 있으면 일반 마그네슘 개당 매입단가 사용, 택배비 0원).</div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
       <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">판매수수료율(%)</label><input class="inp" id="rgFeePct" type="number" step="0.1" style="width:110px;font-size:12px"></div>
       <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">개당 물류비(입출고·배송, 원)</label><input class="inp" id="rgPerUnit" type="number" step="1" style="width:150px;font-size:12px"></div>
+      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">기본 마감 시각(보고서 안 받은 날)</label><input class="inp" id="rgCutTime" type="time" style="width:120px;font-size:12px"></div>
       <label style="display:flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;padding-bottom:8px"><input type="checkbox" id="rgOn"> 보고서에 포함</label>
       <button class="btn btn-primary btn-sm" onclick="rgSaveSettings()" style="height:34px">저장</button>
     </div>
@@ -21966,40 +21975,56 @@ function renderMagnesiumReviewEntryList(){
 // 수수료: 판매수수료율(%) + 개당 물류비(입출고·배송, 원)를 카드에서 지정(쿠팡 정산서 보고 맞추면 됨).
 // 매입단가: 매입/순이익 화면에서 이 줄에 직접 넣거나, 비어 있으면 같은 사업자 일반 마그네슘 줄의 개당 매입단가를 씀. 택배비 0
 function rgLoadFee(){
-  try { const v = JSON.parse(localStorage.getItem('yb_rg_fee')||'null'); if (v && typeof v === 'object') return { pct: Number(v.pct)||0, perUnit: Number(v.perUnit)||0, on: v.on !== false }; } catch(_){}
-  return { pct: 12, perUnit: 0, on: true };
+  const okT = t => /^\d{1,2}:\d{2}$/.test(String(t||'')) ? String(t).padStart(5,'0') : '16:00';
+  try { const v = JSON.parse(localStorage.getItem('yb_rg_fee')||'null'); if (v && typeof v === 'object') return { pct: Number(v.pct)||0, perUnit: Number(v.perUnit)||0, on: v.on !== false, cutTime: okT(v.cutTime) }; } catch(_){}
+  return { pct: 12, perUnit: 0, on: true, cutTime: '16:00' };
 }
 function rgSaveFee(v){ try{ localStorage.setItem('yb_rg_fee', JSON.stringify(v)); }catch(_){} try{ _sbSaveKV('rg_fee', v).catch(()=>{}); }catch(_){} }
-var _rgCache = {};   // 날짜 → { rows, at, err, loading }
 function _rgDate(){ const el = document.getElementById('srReportDate'); return (el && el.value) || _localISO(); }
 // 쿠팡 계정 → 사업자 (coupang-lotto = 로또상회 = 그로븐, coupang-jakku = 자꾸가게 = 옐로우브릿지)
 function _rgBiz(accountId){ return /lotto|로또/i.test(String(accountId||'')) ? '그로븐' : '옐로우브릿지'; }
 // 옵션 이름에서 묶음 수: "…120정 3종 4개월분 2개 120정" → 2 ("4개월분"은 제외)
 function _rgUnitsPer(name){ const m = [...String(name||'').matchAll(/(\d+)\s*개(?!월|입)/g)].pop(); return m ? Math.max(1, parseInt(m[1])||1) : 1; }
 function _rgSalesOf(r){ return Math.max(0, (Number(r.amount)||0) - (Number(r.discount)||0)); }
-function rgRows(date){ if (!_rgCache) return []; const c = _rgCache[date || _rgDate()]; return (c && Array.isArray(c.rows)) ? c.rows : []; }
-// 필요하면 서버에서 불러옴(오늘 날짜는 5분 지나면 다시) — 불러온 뒤 보고서·카드 다시 그림
-function rgEnsure(date, force){
-  if (!_rgCache) return;
-  date = date || _rgDate();
-  const c = _rgCache[date];
-  if (c && c.loading) return;
-  const stale = !c || force || (date === _localISO() && Date.now() - (c.at||0) > 5*60*1000);
-  if (stale) rgFetch(date);
+// ── 어느 날 보고에 넣을지: 자정이 아니라 "보고서를 받은 시각" 기준 ──
+// 보고서 이미지(PNG)를 받은 시각을 그날의 마감으로 기록(처음 받은 시각, 여러 PC 공유). 마감 뒤에 결제된 판매는 다음 날 보고로.
+// 보고서를 안 받은 지난 날은 카드의 "기본 마감 시각"(기본 16:00)을 마감으로 봄. 오늘은 아직 안 받았으면 지금까지 전부 오늘.
+function rgCutoffs(){ try { const v = JSON.parse(localStorage.getItem('yb_rg_cutoffs')||'{}'); return (v && typeof v === 'object') ? v : {}; } catch(_) { return {}; } }
+function rgSaveCutoffs(c){ try { localStorage.setItem('yb_rg_cutoffs', JSON.stringify(c)); } catch(_){} try { _sbSaveKV('rg_report_cutoffs', c).catch(()=>{}); } catch(_){} }
+function rgMarkCutoff(date){
+  if (!date) return;
+  const c = rgCutoffs();
+  if (c[date]) return;          // 그날 처음 받은 시각을 마감으로(다시 받아도 안 바뀜)
+  c[date] = new Date().toISOString();
+  rgSaveCutoffs(c);
 }
-async function rgFetch(date){
-  const prev = _rgCache[date];
-  _rgCache[date] = Object.assign({}, prev || {}, { loading: true });
-  let rows = prev && prev.rows, err = '';
-  try {
-    const r = await fetch(_SB_URL + '/rest/v1/rpc/rg_sales', { method:'POST', headers: Object.assign({'Content-Type':'application/json'}, _sbH()), body: JSON.stringify({ d: date }) });
-    if (r.ok) rows = (await r.json()) || []; else err = '서버 응답 ' + r.status;
-  } catch(e) { err = '연결 실패'; }
-  const changed = JSON.stringify(rows||[]) !== JSON.stringify((prev && prev.rows) || []);
-  _rgCache[date] = { rows: rows || [], at: Date.now(), err, loading: false };
+function rgClearCutoff(date){
+  const c = rgCutoffs(); delete c[date]; rgSaveCutoffs(c);
   try { renderRgCard(); } catch(_){}
-  if (changed && date === _rgDate()) _rgRerender();
+  _rgRerender();
 }
+function _rgAddDays(d, n){ const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0,10); }
+function _rgKstDate(ms){ return new Date(ms + 9*3600e3).toISOString().slice(0,10); }
+function _rgEnd(d){
+  const c = rgCutoffs()[d];
+  if (c) return Date.parse(c);
+  if (d >= _localISO()) return Infinity;
+  return Date.parse(`${d}T${rgLoadFee().cutTime}:00+09:00`);
+}
+// 결제 시각 → 들어갈 보고일자
+function _rgReportDate(paidAt){
+  const t = Date.parse(paidAt);
+  if (!isFinite(t)) return '';
+  let d = _rgAddDays(_rgKstDate(t), -1);   // 전날 보고서를 다음 날 아침에 받은 경우까지 봄
+  for (let i = 0; i < 15; i++) { if (t <= _rgEnd(d)) return d; d = _rgAddDays(d, 1); }
+  return d;
+}
+function rgRows(date){
+  if (!_rgRecent || !Array.isArray(_rgRecent.rows)) return [];
+  date = date || _rgDate();
+  return _rgRecent.rows.filter(r => _rgReportDate(r.paid_at) === date);
+}
+function rgEnsure(date, force){ rgRecentEnsure(!!force); }
 function _rgRerender(){
   try {
     const rpt = document.getElementById('srReport');
@@ -22069,13 +22094,14 @@ function rgSaveSettings(){
   const pct = parseFloat(document.getElementById('rgFeePct').value);
   const perUnit = parseFloat(document.getElementById('rgPerUnit').value);
   const on = !!document.getElementById('rgOn').checked;
-  rgSaveFee({ pct: isNaN(pct) ? 12 : pct, perUnit: isNaN(perUnit) ? 0 : perUnit, on });
+  const cutTime = (document.getElementById('rgCutTime') || {}).value || '16:00';
+  rgSaveFee({ pct: isNaN(pct) ? 12 : pct, perUnit: isNaN(perUnit) ? 0 : perUnit, on, cutTime });
   renderRgCard();
   _rgRerender();
   if (typeof _poShowToast === 'function') _poShowToast('✅ 로켓그로스 설정 저장 — 보고서에 바로 반영');
 }
 // 카드에는 최근 14일 판매를 날짜별로 보여줌(보고일자만 보여주면 오늘 판매가 없을 때 빈 카드라 "안 뜬다"로 보였음)
-var _rgRecent = null;   // { rows, at, err, loading }
+var _rgRecent = null;   // { rows, at, err, loading } — 최근 31일 로켓그로스 판매(보고일자 나누기·카드 표시 둘 다 여기서)
 function rgRecentEnsure(force){
   if (_rgRecent && _rgRecent.loading) return;
   if (!force && _rgRecent && Date.now() - (_rgRecent.at||0) < 5*60*1000) return;
@@ -22083,14 +22109,16 @@ function rgRecentEnsure(force){
   (async () => {
     let rows = _rgRecent.rows || [], err = '';
     try {
-      const r = await fetch(_SB_URL + '/rest/v1/rpc/rg_sales_recent', { method:'POST', headers: Object.assign({'Content-Type':'application/json'}, _sbH()), body: JSON.stringify({ days: 14 }) });
+      const r = await fetch(_SB_URL + '/rest/v1/rpc/rg_sales_recent', { method:'POST', headers: Object.assign({'Content-Type':'application/json'}, _sbH()), body: JSON.stringify({ days: 31 }) });
       if (r.ok) rows = (await r.json()) || []; else err = '서버 응답 ' + r.status;
     } catch(e) { err = '연결 실패'; }
+    const changed = JSON.stringify(rows||[]) !== JSON.stringify((_rgRecent && _rgRecent.rows) || []);
     _rgRecent = { rows, at: Date.now(), err, loading: false };
     try { renderRgCard(); } catch(_){}
+    if (changed) _rgRerender();
   })();
 }
-function rgRefresh(){ rgRecentEnsure(true); rgEnsure(_rgDate(), true); }
+function rgRefresh(){ rgRecentEnsure(true); }
 // 그 날짜로 보고일자를 바꾸고 보고서·카드 다시 그림
 function rgUseDate(d){
   const el = document.getElementById('srReportDate');
@@ -22105,20 +22133,27 @@ function renderRgCard(){
   if (!el) return;
   const f = rgLoadFee();
   const set = (id, v, prop) => { const e = document.getElementById(id); if (e && document.activeElement !== e) e[prop||'value'] = v; };
-  set('rgFeePct', f.pct); set('rgPerUnit', f.perUnit); set('rgOn', f.on, 'checked');
+  set('rgFeePct', f.pct); set('rgPerUnit', f.perUnit); set('rgOn', f.on, 'checked'); set('rgCutTime', f.cutTime);
   const date = _rgDate();
-  rgEnsure(date);
   rgRecentEnsure(false);
   const rc = _rgRecent || {};
   const fmtD = d => { const m = String(d).match(/(\d{4})-(\d{2})-(\d{2})/); if (!m) return d; const wd = '일월화수목금토'[new Date(Date.UTC(+m[1], +m[2]-1, +m[3])).getUTCDay()]; return `${parseInt(m[2])}/${parseInt(m[3])}(${wd})`; };
   if (rc.loading && !rc.rows) { el.innerHTML = '<p style="font-size:12px;color:var(--text3)">불러오는 중…</p>'; return; }
   if (rc.err && !(rc.rows||[]).length) { el.innerHTML = `<p style="font-size:12px;color:var(--danger)">로켓그로스 판매를 못 불러왔어요 (${escHtml(rc.err)}) — 🔄 새로고침을 눌러 다시 시도하세요.</p>`; return; }
   const rows = rc.rows || [];
-  if (!rows.length) { el.innerHTML = '<p style="font-size:12px;color:var(--text3)">최근 14일 로켓그로스 판매가 없어요. (서버가 5분마다 자동으로 받아와요)</p>'; return; }
+  if (!rows.length) { el.innerHTML = '<p style="font-size:12px;color:var(--text3)">최근 로켓그로스 판매가 없어요. (서버가 5분마다 자동으로 받아와요)</p>'; return; }
+  // 결제일이 아니라 "들어갈 보고일자"(보고서 받은 시각 기준)로 묶음 — 최근 14개 보고일만
   const byDate = {};
-  for (const r of rows) (byDate[r.d] = byDate[r.d] || []).push(r);
-  const dates = Object.keys(byDate).sort().reverse();
-  const tm = r => r.paid_at ? new Date(r.paid_at).toLocaleTimeString('ko-KR', { hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul' }) : '';
+  for (const r of rows) { const rd = _rgReportDate(r.paid_at); if (rd) (byDate[rd] = byDate[rd] || []).push(r); }
+  const dates = Object.keys(byDate).sort().reverse().slice(0, 14);
+  const tmFmt = ms => new Date(ms).toLocaleString('ko-KR', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul' });
+  const tm = r => r.paid_at ? tmFmt(Date.parse(r.paid_at)) : '';
+  const cuts = rgCutoffs();
+  const cutLabel = d => {
+    if (cuts[d]) return `마감: 보고서 받은 시각 ${tmFmt(Date.parse(cuts[d]))} <a href="#" style="color:var(--text3);font-size:10px" onclick="if(confirm('이 날짜 마감 기록을 지울까요? (기본 마감 시각으로 다시 나눠요)'))rgClearCutoff('${d}');return false">기록 지우기</a>`;
+    const e = _rgEnd(d);
+    return isFinite(e) ? `마감: 기본 ${f.cutTime} (보고서 받은 기록 없음)` : '아직 보고서 안 받음 — 지금까지 판매 전부 포함';
+  };
   const blocks = dates.map(d => {
     const list = byDate[d].slice().sort((a,b) => String(a.paid_at).localeCompare(String(b.paid_at)));
     let cnt = 0, units = 0, sales = 0;
@@ -22127,11 +22162,13 @@ function renderRgCard(){
     const head = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:${isCur?'#ecfdf5':'var(--bg2,#f8fafc)'};border-radius:6px 6px 0 0;border:1px solid ${isCur?'#10b981':'var(--border)'}">
       <b style="font-size:13px">${fmtD(d)}</b>
       <span style="font-size:12px">${cnt}건 · ${units}개 · <b>${sales.toLocaleString()}원</b></span>
+      <span style="font-size:10px;color:var(--text3)">${cutLabel(d)}</span>
       ${isCur ? `<span style="font-size:11px;color:#047857;font-weight:700">✅ 지금 보고일자 — 보고서에 포함${f.on?'':'(포함 꺼짐)'}</span>` : `<button class="btn btn-sm" style="margin-left:auto;font-size:11px" onclick="rgUseDate('${d}')">📅 이 날짜로 보고</button>`}
     </div>`;
     const body = list.map(r => {
       const disc = Number(r.discount)||0;
-      return `<tr><td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${escHtml(tm(r))}</td><td style="padding:5px 8px;white-space:nowrap">${escHtml(_rgBiz(r.account_id))}</td><td style="padding:5px 8px">${escHtml(_rgUnitsPer(r.name) + '개 묶음')} <span style="color:var(--text3);font-size:11px">${escHtml(r.name||'')}</span></td><td style="padding:5px 8px;text-align:right">${(Number(r.qty)||1)}</td><td style="padding:5px 8px;text-align:right;white-space:nowrap">${_rgSalesOf(r).toLocaleString()}원${disc?`<div style="font-size:10px;color:var(--text3)">쿠폰 -${disc.toLocaleString()}</div>`:''}</td></tr>`;
+      const moved = _rgKstDate(Date.parse(r.paid_at)) !== d;
+      return `<tr><td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${escHtml(tm(r))}${moved?'<div style="font-size:10px;color:#b45309">전날 마감 뒤 결제 → 이 날 보고</div>':''}</td><td style="padding:5px 8px;white-space:nowrap">${escHtml(_rgBiz(r.account_id))}</td><td style="padding:5px 8px">${escHtml(_rgUnitsPer(r.name) + '개 묶음')} <span style="color:var(--text3);font-size:11px">${escHtml(r.name||'')}</span></td><td style="padding:5px 8px;text-align:right">${(Number(r.qty)||1)}</td><td style="padding:5px 8px;text-align:right;white-space:nowrap">${_rgSalesOf(r).toLocaleString()}원${disc?`<div style="font-size:10px;color:var(--text3)">쿠폰 -${disc.toLocaleString()}</div>`:''}</td></tr>`;
     }).join('');
     return `<div style="margin-bottom:10px">${head}<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid ${isCur?'#10b981':'var(--border)'};border-top:none">${body}</table></div>`;
   }).join('');
@@ -24266,6 +24303,8 @@ function srExportImage(){
   // 품목명 확인 알림 — 매번 한 번씩 띄움
   if (!confirm('🏷️ 품목명 확인하셨어요?\n\n• 이상한 이름(잘린 상품명/오타)이 있는지 보고서 한번 훑어보세요\n• 발견하면 "🏷️ 상품명 별칭 관리" 에서 등록해주세요\n\n그대로 저장할까요?')) return;
   const dateStr=(document.getElementById('srReportDate').value||_localISO()).replace(/-/g,'').slice(2);  // YYMMDD
+  // 로켓그로스 마감: 이 보고서를 처음 받은 지금 시각 — 이후 결제된 로켓그로스 판매는 다음 날 보고로 넘어감
+  try { rgMarkCutoff(document.getElementById('srReportDate').value || _localISO()); renderRgCard(); } catch(e) { console.warn('로켓그로스 마감 기록 실패', e); }
   const headerEl=document.getElementById('srReportHeader');
   // 디네트는 그로븐이랑 거래하는 B2B라, 별도 파일로 안 쪼개고 그로븐 이미지 안에 이어서 붙임
   // (그로븐 내용 → 디네트 → 다음 줄에 옐로우브릿지가 아니라, 한 장의 연결된 이미지로)
