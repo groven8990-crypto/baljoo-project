@@ -22242,7 +22242,10 @@ function srRgDetailSection(agg){
   for (const r of rows) {
     const t = Date.parse(r.paid_at);
     const d = isFinite(t) ? new Date(t + 9*3600e3).toISOString().slice(0,10) : '';
-    const g = (byDay[d] = byDay[d] || { cnt:0, units:0, amt:0, opts:{} });
+    // 제품명은 짧게: 마그네슘 상품이면 "마그네슘"(사장님 요청 12/9), 그 외엔 상품명 앞부분
+    const prod = /마그네슘/.test(String(r.name||'')) ? '마그네슘' : (String(r.name||'').split(/\s+/).slice(0, 3).join(' ') || '로켓그로스 상품');
+    const key = d + '|' + prod;
+    const g = (byDay[key] = byDay[key] || { d, prod, cnt:0, units:0, amt:0, opts:{} });
     const per = (typeof _rgUnitsPer === 'function') ? _rgUnitsPer(r.name) : 1;
     g.cnt++; g.units += per * r.qty; g.amt += r.amt;
     const k = per + '개 묶음'; g.opts[k] = (g.opts[k]||0) + r.qty;
@@ -22250,11 +22253,12 @@ function srRgDetailSection(agg){
   const lbl = d => { const m = String(d).match(/(\d{4})-(\d{2})-(\d{2})/); if (!m) return d||'-'; const wd = '일월화수목금토'[new Date(Date.UTC(+m[1], +m[2]-1, +m[3])).getUTCDay()]; return `${parseInt(m[2])}월 ${parseInt(m[3])}일(${wd})`; };
   const days = Object.keys(byDay).sort();
   let tc = 0, tu = 0, ta = 0;
-  const body = days.map(d => {
-    const g = byDay[d]; tc += g.cnt; tu += g.units; ta += g.amt;
+  const body = days.map(k => {
+    const g = byDay[k], d = g.d; tc += g.cnt; tu += g.units; ta += g.amt;
     const opt = Object.entries(g.opts).map(([k,v]) => `${k} ${v}건`).join(', ');
     return `<tr>
       <td style="padding:8px 14px;border-bottom:1px solid #E9D5FF;color:#6B21A8">${escHtml(lbl(d))}</td>
+      <td style="padding:8px 14px;border-bottom:1px solid #E9D5FF;color:#6B21A8;font-weight:600">${escHtml(g.prod)}</td>
       <td style="padding:8px 14px;border-bottom:1px solid #E9D5FF;color:#6B21A8">${escHtml(opt)}</td>
       <td style="padding:8px 14px;text-align:right;border-bottom:1px solid #E9D5FF;color:#6B21A8">${g.cnt.toLocaleString()}건 · ${g.units.toLocaleString()}개</td>
       <td style="padding:8px 14px;text-align:right;border-bottom:1px solid #E9D5FF;color:#111827;font-weight:700">${g.amt.toLocaleString()}</td>
@@ -22263,16 +22267,17 @@ function srRgDetailSection(agg){
   return `
     <div style="background:#F5F3FF;color:#6B21A8;padding:8px 14px;margin-top:10px;font-weight:700;font-size:12px;border-radius:4px 4px 0 0;border-left:3px solid #8B5CF6">🚀 쿠팡 로켓그로스 판매 내역 (결제일별)</div>
     <table style="width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;background:#FAF8FF">
-      <colgroup><col style="width:24%"><col style="width:32%"><col style="width:20%"><col style="width:24%"></colgroup>
+      <colgroup><col style="width:20%"><col style="width:14%"><col style="width:28%"><col style="width:19%"><col style="width:19%"></colgroup>
       <thead><tr style="background:#F5F3FF">
         <th style="padding:8px 14px;text-align:left;color:#6B21A8;font-weight:700">결제일</th>
+        <th style="padding:8px 14px;text-align:left;color:#6B21A8;font-weight:700">제품</th>
         <th style="padding:8px 14px;text-align:left;color:#6B21A8;font-weight:700">옵션</th>
         <th style="padding:8px 14px;text-align:right;color:#6B21A8;font-weight:700">건수 · 수량</th>
         <th style="padding:8px 14px;text-align:right;color:#6B21A8;font-weight:700">금액</th>
       </tr></thead>
       <tbody>${body}</tbody>
       <tfoot><tr style="background:#EDE9FE;font-weight:700">
-        <td colspan="2" style="padding:8px 14px;color:#6B21A8">합계</td>
+        <td colspan="3" style="padding:8px 14px;color:#6B21A8">합계</td>
         <td style="padding:8px 14px;text-align:right;color:#6B21A8">${tc.toLocaleString()}건 · ${tu.toLocaleString()}개</td>
         <td style="padding:8px 14px;text-align:right;color:#6B21A8">${ta.toLocaleString()}</td>
       </tr></tfoot>
