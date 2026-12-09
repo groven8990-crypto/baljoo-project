@@ -82,7 +82,7 @@ for (const a of accounts) {
       await ingest({ action: "diag", account_id: a.id, info: { rg_orders_error: (e as Error).message.slice(0, 300) } }).catch(() => {});
     }
   }
-  // 쿠팡 매출내역(정산): 매일 오전 6시 회차 + 서버가 요청했을 때(_revenue_now) — 최근 31일(어제까지)을 받아 저장(같은 건은 덮어씀).
+  // 쿠팡 매출내역(정산): 매일 오전 6시 회차 + 서버가 요청했을 때(_revenue_now) — 최근 28일(어제까지)을 받아 저장(같은 건은 덮어씀).
   // 실제 판매수수료·정산금액을 매출 보고(로켓그로스 등)에 쓰기 위함
   {
     const kstR = new Date(now.getTime() + 9 * 3600_000);
@@ -90,7 +90,7 @@ for (const a of accounts) {
       const info: Record<string, unknown> = {};
       try {
         const to = new Date(now.getTime() - 86400_000);
-        const from = new Date(now.getTime() - 31 * 86400_000);
+        const from = new Date(now.getTime() - 28 * 86400_000); // 쿠팡 제한: 조회 기간 1달 미만
         const rows = await fetchRevenue(account, from, to);
         for (let i = 0; i < rows.length; i += 500) {
           await ingest({ action: "revenue", account_id: a.id, rows: rows.slice(i, i + 500) });
