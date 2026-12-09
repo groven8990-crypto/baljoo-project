@@ -17235,7 +17235,9 @@ function reconExportXlsx() {
   <div class="card">
     <div class="card-title">🚀 쿠팡 로켓그로스 판매 <span style="font-size:11px;font-weight:400;color:var(--text3)">— 자동 수집 · 보고서에 자동 포함</span>
       <button class="btn btn-sm" style="float:right;font-size:11px" onclick="rgRefresh()">🔄 새로고침</button></div>
-    <div class="alert alert-info" style="margin-bottom:10px;font-size:12px">아래에 최근 로켓그로스 판매가 <b>들어갈 보고일자별로</b> 떠요. 날짜는 자정이 아니라 <b>보고서 이미지(PNG)를 받은 시각</b>으로 나눠요 — 받은 뒤에 결제된 판매는 <b>다음 날 보고</b>로 넘어가요(보고서를 안 받은 날은 기본 마감 시각 기준). 다른 날짜는 그 줄의 <b>📅 이 날짜로 보고</b>를 누르세요.<br>로켓그로스(쿠팡 창고 출고) 주문은 샵마인 파일에 없어서 서버가 <b>5분마다 쿠팡에서 직접</b> 받아와요(새 주문은 폰 알림도 와요). 보고일자에 결제된 판매분이 <b>매출 보고서</b>(사업자 표의 "쿠팡 로켓그로스" 줄)와 <b>매입/순이익</b>("마그네슘 (로켓그로스)" 줄)에 자동으로 들어가요. 발주서·지출결의서에는 안 들어가요(쿠팡이 배송).<br>
+    <div class="alert alert-info" style="margin-bottom:10px;font-size:12px"><b>✅ 따로 누를 것 없어요.</b> 평소처럼 ① 보고일자(오늘) 그대로 ② 보고서 생성 ③ 🖼 이미지(PNG) 저장 / 💾 이력에 저장 하면, 그날 몫의 로켓그로스 판매가 매출 보고서·매입/순이익에 <b>자동으로 들어가 있어요</b>(초록 줄 = 지금 보고서에 들어간 판매). PNG를 저장한 순간이 그날 마감이고, 그 뒤 판매는 다음 날 보고로 넘어가요.<br>
+      📅 <b>이 날짜로 보고</b> 버튼은 저장이 아니라, 지난 날짜 보고서를 다시 볼 때 보고일자 칸을 그 날짜로 바꿔주는 버튼이에요.<br>
+      아래 목록은 최근 로켓그로스 판매를 <b>들어갈 보고일자별로</b> 묶은 거예요(보고서를 안 받은 날은 기본 마감 시각 기준). 서버가 <b>5분마다 쿠팡에서 직접</b> 받아오고(새 주문은 폰 알림), 매출 보고서엔 사업자 표의 "쿠팡 로켓그로스" 줄, 매입/순이익엔 "마그네슘 (로켓그로스)" 줄로 들어가요. 발주서·지출결의서에는 안 들어가요(쿠팡이 배송).<br>
       💡 매입단가는 매입/순이익 화면의 그 줄에서 바꿀 수 있어요(비어 있으면 일반 마그네슘 개당 매입단가 사용, 택배비 0원).</div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
       <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">판매수수료율(%)</label><input class="inp" id="rgFeePct" type="number" step="0.1" style="width:110px;font-size:12px"></div>
@@ -22011,13 +22013,16 @@ function _rgEnd(d){
   if (d >= _localISO()) return Infinity;
   return Date.parse(`${d}T${rgLoadFee().cutTime}:00+09:00`);
 }
+// 로켓그로스 카드가 생긴 첫 보고일(12/9) — 그 전에 결제된 판매(12/6~12/8)는 한 번도 보고된 적이 없어서
+// 첫 보고일 보고서에 한꺼번에 넣음(사장님 요청 12/9)
+var RG_FIRST_REPORT_DATE = '2026-12-09';
 // 결제 시각 → 들어갈 보고일자
 function _rgReportDate(paidAt){
   const t = Date.parse(paidAt);
   if (!isFinite(t)) return '';
   let d = _rgAddDays(_rgKstDate(t), -1);   // 전날 보고서를 다음 날 아침에 받은 경우까지 봄
-  for (let i = 0; i < 15; i++) { if (t <= _rgEnd(d)) return d; d = _rgAddDays(d, 1); }
-  return d;
+  for (let i = 0; i < 15; i++) { if (t <= _rgEnd(d)) break; d = _rgAddDays(d, 1); }
+  return (RG_FIRST_REPORT_DATE && d < RG_FIRST_REPORT_DATE) ? RG_FIRST_REPORT_DATE : d;
 }
 function rgRows(date){
   if (!_rgRecent || !Array.isArray(_rgRecent.rows)) return [];
@@ -22170,8 +22175,11 @@ function renderRgCard(){
     </div>`;
     const body = list.map(r => {
       const disc = Number(r.discount)||0;
-      const moved = _rgKstDate(Date.parse(r.paid_at)) !== d;
-      return `<tr><td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${escHtml(tm(r))}${moved?'<div style="font-size:10px;color:#b45309">전날 마감 뒤 결제 → 이 날 보고</div>':''}</td><td style="padding:5px 8px;white-space:nowrap">${escHtml(_rgBiz(r.account_id))}</td><td style="padding:5px 8px">${escHtml(_rgUnitsPer(r.name) + '개 묶음')} <span style="color:var(--text3);font-size:11px">${escHtml(r.name||'')}</span></td><td style="padding:5px 8px;text-align:right">${(Number(r.qty)||1)}</td><td style="padding:5px 8px;text-align:right;white-space:nowrap">${_rgSalesOf(r).toLocaleString()}원${disc?`<div style="font-size:10px;color:var(--text3)">쿠폰 -${disc.toLocaleString()}</div>`:''}</td></tr>`;
+      const payD = _rgKstDate(Date.parse(r.paid_at));
+      const moved = payD !== d;
+      const carried = moved && d === RG_FIRST_REPORT_DATE && payD < _rgAddDays(d, -1);
+      const movedTxt = carried ? '로켓그로스 탭 생기기 전 판매 → 첫 보고에 포함' : '전날 마감 뒤 결제 → 이 날 보고';
+      return `<tr><td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${escHtml(tm(r))}${moved?`<div style="font-size:10px;color:#b45309">${movedTxt}</div>`:''}</td><td style="padding:5px 8px;white-space:nowrap">${escHtml(_rgBiz(r.account_id))}</td><td style="padding:5px 8px">${escHtml(_rgUnitsPer(r.name) + '개 묶음')} <span style="color:var(--text3);font-size:11px">${escHtml(r.name||'')}</span></td><td style="padding:5px 8px;text-align:right">${(Number(r.qty)||1)}</td><td style="padding:5px 8px;text-align:right;white-space:nowrap">${_rgSalesOf(r).toLocaleString()}원${disc?`<div style="font-size:10px;color:var(--text3)">쿠폰 -${disc.toLocaleString()}</div>`:''}</td></tr>`;
     }).join('');
     return `<div style="margin-bottom:10px">${head}<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid ${isCur?'#10b981':'var(--border)'};border-top:none">${body}</table></div>`;
   }).join('');
