@@ -78,6 +78,9 @@ Deno.serve(async (req) => {
     // 로켓그로스 지난 주문 한 번 채우기 요청(kv_store 'rg_backfill' = { from: "YYYY-MM-DD", done: false })
     const { data: bf } = await db.from("kv_store").select("value").eq("key", "rg_backfill").maybeSingle();
     if (bf?.value?.from && !bf.value.done) out._rg_backfill = bf.value.from;
+    // 매출내역(정산) 지금 받기 요청(kv_store 'revenue_fetch' = { done: false })
+    const { data: rf } = await db.from("kv_store").select("value").eq("key", "revenue_fetch").maybeSingle();
+    if (rf?.value && !rf.value.done) out._revenue_now = true;
     return Response.json(out);
   }
 
@@ -103,6 +106,41 @@ Deno.serve(async (req) => {
       qty: Math.round(Number(r.qty) || 0), sold30: Math.round(Number(r.sold30) || 0), updated_at: new Date().toISOString(),
     })), { onConflict: "vendor_item_id" });
     return Response.json({ pushed: await pushToMembers(db, "stock", stockMessage(account.store_name, rows)) });
+  }
+
+  if (b.action === "revenue") {
+    const n = (v: unknown) => Math.round(Number(v) || 0);
+    const day = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
+    const rows = (Array.isArray(b.rows) ? b.rows : []).slice(0, 1000).map((r) => r as Record<string, unknown>)
+      .filter((r) => str(r.order_id, 100))
+      .map((r) => ({
+        platform: "coupang", account_id: account.id,
+        order_id: str(r.order_id, 100)!, item_key: str(r.item_key, 100) ?? "0", sale_type: str(r.sale_type, 40) ?? "",
+        recognition_date: day(r.recognition_date), settlement_date: day(r.settlement_date),
+        product_name: str(r.product_name, 300), qty: n(r.qty), sale_amount: n(r.sale_amount),
+        service_fee: n(r.service_fee), settlement_amount: n(r.settlement_amount),
+        detail: detail(r.detail), updated_at: new Date().toISOString(),
+      }));
+    // 한 주문에 같은 옵션 줄이 두 번 오면(드묾) 한 번에 저장할 때 충돌하므로 금액을 합쳐 한 줄로
+    const merged = new Map<string, (typeof rows)[number]>();
+    for (const r of rows) {
+      const k = `${r.order_id}|${r.item_key}|${r.sale_type}`;
+      const m = merged.get(k);
+      if (!m) { merged.set(k, r); continue; }
+      m.qty += r.qty; m.sale_amount += r.sale_amount; m.service_fee += r.service_fee; m.settlement_amount += r.settlement_amount;
+    }
+    rows.splice(0, rows.length, ...merged.values());
+    if (rows.length) {
+      const { error } = await db.from("settlements").upsert(rows, { onConflict: "platform,account_id,order_id,item_key,sale_type" });
+      if (error) return Response.json({ error: error.message }, { status: 500 });
+    }
+    return Response.json({ saved: rows.length });
+  }
+
+  if (b.action === "revenue_done") {
+    const { data: rf } = await db.from("kv_store").select("value").eq("key", "revenue_fetch").maybeSingle();
+    await db.from("kv_store").upsert({ key: "revenue_fetch", value: { ...(rf?.value ?? {}), done: true, done_at: new Date().toISOString(), result: { ...(rf?.value?.result ?? {}), ...((b.info as Record<string, unknown>) ?? {}) } } }, { onConflict: "key" });
+    return Response.json({ ok: true });
   }
 
   if (b.action === "rg_backfill_done") {

@@ -1,7 +1,7 @@
 // 오라클 무료 서버(고정 IP)에서 5분마다 실행: 쿠팡 · 네이버 새 주문을 조회해 발주 알리미 서버로 보냅니다.
 // 저장 · 중복 제거 · 폰 알림은 서버(market-ingest)가 합니다.
 // 설정: /etc/baljoo/accounts.json (계정 목록), /etc/baljoo/env (연동 키 · 쇼핑몰 키, systemd 가 환경변수로 넣어 줌)
-import { fetchCoupang, fetchRgOrders, fetchRgStock } from "./shared/coupang.ts";
+import { fetchCoupang, fetchRevenue, fetchRgOrders, fetchRgStock } from "./shared/coupang.ts";
 import { fetchNaver } from "./shared/naver.ts";
 import { Adapter, ChannelAccount, secret } from "./shared/types.ts";
 
@@ -80,6 +80,28 @@ for (const a of accounts) {
     } catch (e) {
       console.log(`⚠️ ${a.id} 로켓그로스 주문: ${(e as Error).message}`);
       await ingest({ action: "diag", account_id: a.id, info: { rg_orders_error: (e as Error).message.slice(0, 300) } }).catch(() => {});
+    }
+  }
+  // 쿠팡 매출내역(정산): 매일 오전 6시 회차 + 서버가 요청했을 때(_revenue_now) — 최근 31일(어제까지)을 받아 저장(같은 건은 덮어씀).
+  // 실제 판매수수료·정산금액을 매출 보고(로켓그로스 등)에 쓰기 위함
+  {
+    const kstR = new Date(now.getTime() + 9 * 3600_000);
+    if (a.platform === "coupang" && (state._revenue_now || (kstR.getUTCHours() === 6 && kstR.getUTCMinutes() < 5))) {
+      const info: Record<string, unknown> = {};
+      try {
+        const to = new Date(now.getTime() - 86400_000);
+        const from = new Date(now.getTime() - 31 * 86400_000);
+        const rows = await fetchRevenue(account, from, to);
+        for (let i = 0; i < rows.length; i += 500) {
+          await ingest({ action: "revenue", account_id: a.id, rows: rows.slice(i, i + 500) });
+        }
+        info[a.id] = rows.length;
+        console.log(`💰 ${a.id}: 매출내역 ${rows.length}건 저장`);
+      } catch (e) {
+        info[a.id] = `오류: ${(e as Error).message.slice(0, 200)}`;
+        console.log(`⚠️ ${a.id} 매출내역: ${(e as Error).message}`);
+      }
+      if (state._revenue_now) await ingest({ action: "revenue_done", account_id: a.id, info }).catch(() => {});
     }
   }
   // 로켓그로스 마그네슘 재고: 매일 오전 9시 · 오후 5시(한국 시간) 회차에만 폰으로 보냄
