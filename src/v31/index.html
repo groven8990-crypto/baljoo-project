@@ -9451,7 +9451,9 @@ function rematchAllOrders(){
     // 있으면 그걸 씀(규격·수량까지 정확히). 없으면 예전처럼 상품관리코드로 발주처만 정함 (2026-11-26)
     const _om = (o.shop_mall === '식자재코리아')
       ? (omFind({ alias_raw: '식자재코리아', product: o.vendor_code, disp_opt: '' }) || omFind({ alias_raw: '식자재코리아', product: o.product, disp_opt: '' }))
-      : omFind(o);
+      : ((o.vendor_code && omFind({ alias_raw: o.alias_raw, alias: o.alias, product: o.vendor_code, disp_opt: '' })) || omFind(o));
+    // ↑ 2026-12-04: ④ '주문 상품명' 칸에 판매자상품코드를 그대로 적은 줄이 있으면 그 줄이 먼저
+    //   (쿠팡 다모아 짬뽕탕 상품처럼 노출명·옵션 글자가 다른 상품과 똑같아 코드로만 구분되는 경우)
     o.om_hit = !!_om;
     if (_om) {
       vk = _om.vendor;
@@ -9515,7 +9517,7 @@ function rematchAllOrders(){
     // 개별 주문 단위 직접수정 — 코드 단위 override보다 우선 적용. 같은 코드를 쓰는 다른
     // 주문에는 영향 없이 이 주문 한 건만 고칠 때 씀
     // 실비김치는 들어오는 경로(식자재코리아·쇼핑몰)마다 상품명이 제각각이라 발주서 품목명을 "실비김치 포기김치 / Nkg"로 통일
-    { const _pn = String(o.product||''); if (_pn.includes('실비') && _pn.includes('김치')) { const _kg = _pn.match(/(\d+(?:\.\d+)?)\s*kg/i) || String(o.select_opt||'').match(/(\d+(?:\.\d+)?)\s*kg/i); o.item_name = '실비김치 포기김치'; o.option_name = _kg ? _kg[1] + 'kg' : ''; } }
+    { const _pn = String(o.product||''); if (_pn.includes('실비') && _pn.includes('김치')) { const _kg = _pn.match(/(\d+(?:\.\d+)?)\s*kg/i) || String(o.select_opt||'').match(/(\d+(?:\.\d+)?)\s*kg/i); o.item_name = '실비김치 포기김치'; o.option_name = _kg ? _kg[1] + 'kg' : (String(o.option_name||'').match(/\d+(?:\.\d+)?\s*kg/i) || [''])[0].replace(/\s+/g,''); } }
     // 파일에 찍힌 원래 주문수량을 기억해뒀다가 매번 되돌린 뒤 수정값을 적용(수정을 지우면 원래 수량으로 돌아오게)
     if (o._qty0 == null) o._qty0 = o.qty; else o.qty = o._qty0;
     const oov = applyOrderOverride(o);
@@ -23300,7 +23302,50 @@ function omFind(o){
   if (!idx.size) return null;
   const p = o.product, op = omOrderOpt(o);
   for (const m of [o.alias_raw, o.alias]) { if (m) { const hit = idx.get(omKey(m, p, op)); if (hit) return hit; } }
-  return idx.get(omKey('', p, op)) || null;
+  return idx.get(omKey('', p, op)) || omFindLoose(idx, o, p, op);
+}
+// 2026-12-04: 옵션 글자 느슨 비교 (글자 그대로 못 찾을 때만). 네이버 '옵션명: 값 / 옵션명: 값',
+// 11번가 '옵션명:값,옵션명:값-1개 (+650원)', 쿠팡 노출옵션명 단어 순서('270g 4개' ↔ '4개 270g')가 ④ 줄과 달라도 같은 옵션으로 봄.
+// 쿠팡 상품명 끝에 ', 13개, 140g' 처럼 옵션이 붙어 오는 것도 앞부분으로 찾음. 후보 업체·제품이 둘 이상 갈리면 매칭 안 함(매칭 필요로 둠)
+function omLooseOpt(s){
+  s = String(s == null ? '' : s).replace(/\(\s*[+-]?[\d,]+\s*원\s*\)/g, ' ');
+  const toks = [];
+  for (let seg of s.split(/[\/,|\n]+/)) {
+    const i = seg.lastIndexOf(':'); if (i >= 0) seg = seg.slice(i + 1);
+    seg = seg.replace(/-\s*\d+\s*개\s*$/, ' ');
+    for (const t of seg.split(/\s+/)) { const x = t.trim().toLowerCase(); if (x && !/^[+-]?[\d,]+원$/.test(x)) toks.push(x); }
+  }
+  return toks.sort().join('|');
+}
+function omFindLoose(idx, o, p, op){
+  if (!idx.loose) {
+    const L = new Map();
+    for (const r of omRows()) { const k = omN(r.product) + '#' + omLooseOpt(r.option); if (!L.has(k)) L.set(k, []); L.get(k).push(r); }
+    idx.loose = L;
+  }
+  const lo = omLooseOpt(op), pn = omN(p), keys = [pn];
+  for (let i = pn.indexOf(','); i > 0; i = pn.indexOf(',', i + 1)) keys.push(pn.slice(0, i));
+  const malls = [o.alias_raw, o.alias].filter(Boolean).map(omN);
+  const one = c => { const t = new Set(c.map(r => [r.vendor, r.item, r.opt, r.qty].map(omN).join('|'))); return t.size === 1 ? c[0] : null; };
+  for (const k of keys) {
+    const c = (idx.loose.get(k + '#' + lo) || []).filter(r => !r.mall || malls.includes(omN(r.mall)));
+    if (c.length) return one(c);
+  }
+  // 쿠팡: ④ 줄(쿠팡 API 옵션)에 '150g' 같은 중량 단어가 하나 더 붙어 있고 나머지 단어가 같으면 같은 옵션
+  const ot = lo ? lo.split('|') : [];
+  if (!ot.length) return null;
+  for (const k of keys) {
+    const c = [];
+    for (const [key, rs] of idx.loose) {
+      if (!key.startsWith(k + '#')) continue;
+      const rt = key.slice(k.length + 1).split('|'), rest = [...rt];
+      if (rt.length !== ot.length + 1 || !ot.every(x => { const i = rest.indexOf(x); if (i < 0) return false; rest.splice(i, 1); return true; })) continue;
+      if (!/^\d+(\.\d+)?(g|kg)$/.test(rest[0])) continue;
+      c.push(...rs.filter(r => !r.mall || malls.includes(omN(r.mall))));
+    }
+    if (c.length) return one(c);
+  }
+  return null;
 }
 function omAddLocal(row){
   const a = omLocalLoad().filter(r => omKey(r.mall, r.product, r.option) !== omKey(row.mall, row.product, row.option));
