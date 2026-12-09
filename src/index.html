@@ -17238,10 +17238,12 @@ function reconExportXlsx() {
     <div class="alert alert-info" style="margin-bottom:10px;font-size:12px"><b>✅ 따로 누를 것 없어요.</b> 평소처럼 ① 보고일자(오늘) 그대로 ② 보고서 생성 ③ 🖼 이미지(PNG) 저장 / 💾 이력에 저장 하면, 그날 몫의 로켓그로스 판매가 매출 보고서·매입/순이익에 <b>자동으로 들어가 있어요</b>(초록 줄 = 지금 보고서에 들어간 판매). PNG를 저장한 순간이 그날 마감이고, 그 뒤 판매는 다음 날 보고로 넘어가요.<br>
       📅 <b>이 날짜로 보고</b> 버튼은 저장이 아니라, 지난 날짜 보고서를 다시 볼 때 보고일자 칸을 그 날짜로 바꿔주는 버튼이에요.<br>
       아래 목록은 최근 로켓그로스 판매를 <b>들어갈 보고일자별로</b> 묶은 거예요(보고서를 안 받은 날은 기본 마감 시각 기준). 서버가 <b>5분마다 쿠팡에서 직접</b> 받아오고(새 주문은 폰 알림), 매출 보고서엔 사업자 표의 "쿠팡 로켓그로스" 줄, 매입/순이익엔 "마그네슘 (로켓그로스)" 줄로 들어가요. 발주서·지출결의서에는 안 들어가요(쿠팡이 배송).<br>
-      💡 매입단가는 매입/순이익 화면의 그 줄에서 바꿀 수 있어요(비어 있으면 일반 마그네슘 개당 매입단가 사용, 택배비 0원).</div>
+      💡 매입단가는 매입/순이익 화면의 그 줄에서 바꿀 수 있어요(비어 있으면 일반 마그네슘 개당 매입단가 사용, 택배비 0원).<br>
+      💰 쿠팡 정산(매출내역)이 들어온 주문은 <b>실제 판매금액·쿠폰·수수료</b>로 자동 계산돼요(✔ 정산 확인 표시). 정산 전에는 로켓그로스 주문 정보에 쿠폰이 안 나와서 <b>옵션별 쿠폰 할인</b> 칸 값(예: 1개 7,300원)을 빼서 예상해요.</div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
       <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">판매수수료율(%)</label><input class="inp" id="rgFeePct" type="number" step="0.1" style="width:110px;font-size:12px"></div>
       <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">개당 물류비(입출고·배송, 원)</label><input class="inp" id="rgPerUnit" type="number" step="1" style="width:150px;font-size:12px"></div>
+      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">옵션별 쿠폰 할인(정산 전, 묶음수:원)</label><input class="inp" id="rgCoupons" placeholder="1:7300" style="width:150px;font-size:12px"></div>
       <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">기본 마감 시각(보고서 안 받은 날)</label><input class="inp" id="rgCutTime" type="time" style="width:120px;font-size:12px"></div>
       <label style="display:flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;padding-bottom:8px"><input type="checkbox" id="rgOn"> 보고서에 포함</label>
       <button class="btn btn-primary btn-sm" onclick="rgSaveSettings()" style="height:34px">저장</button>
@@ -21979,8 +21981,11 @@ function renderMagnesiumReviewEntryList(){
 // 매입단가: 매입/순이익 화면에서 이 줄에 직접 넣거나, 비어 있으면 같은 사업자 일반 마그네슘 줄의 개당 매입단가를 씀. 택배비 0
 function rgLoadFee(){
   const okT = t => /^\d{1,2}:\d{2}$/.test(String(t||'')) ? String(t).padStart(5,'0') : '16:00';
-  try { const v = JSON.parse(localStorage.getItem('yb_rg_fee')||'null'); if (v && typeof v === 'object') return { pct: Number(v.pct)||0, perUnit: Number(v.perUnit)||0, on: v.on !== false, cutTime: okT(v.cutTime) }; } catch(_){}
-  return { pct: 12, perUnit: 0, on: true, cutTime: '16:00' };
+  // coupons: 옵션(묶음 수)별 판매자 쿠폰 할인액 — 로켓그로스 주문 API엔 쿠폰이 안 나와서, 정산 데이터가 들어오기 전까지 이 값으로 뺌.
+  // 기본 1개 7,300원(사장님 쿠팡 쿠폰 98956047 — 로켓그로스 1개 옵션 포함, 최종가 13,890원)
+  const okC = c => (c && typeof c === 'object' && !Array.isArray(c)) ? c : { 1: 7300 };
+  try { const v = JSON.parse(localStorage.getItem('yb_rg_fee')||'null'); if (v && typeof v === 'object') return { pct: Number(v.pct)||0, perUnit: Number(v.perUnit)||0, on: v.on !== false, cutTime: okT(v.cutTime), coupons: okC(v.coupons) }; } catch(_){}
+  return { pct: 12, perUnit: 0, on: true, cutTime: '16:00', coupons: { 1: 7300 } };
 }
 function rgSaveFee(v){ try{ localStorage.setItem('yb_rg_fee', JSON.stringify(v)); }catch(_){} try{ _sbSaveKV('rg_fee', v).catch(()=>{}); }catch(_){} }
 function _rgDate(){ const el = document.getElementById('srReportDate'); return (el && el.value) || _localISO(); }
@@ -21988,7 +21993,24 @@ function _rgDate(){ const el = document.getElementById('srReportDate'); return (
 function _rgBiz(accountId){ return /lotto|로또/i.test(String(accountId||'')) ? '그로븐' : '옐로우브릿지'; }
 // 옵션 이름에서 묶음 수: "…120정 3종 4개월분 2개 120정" → 2 ("4개월분"은 제외)
 function _rgUnitsPer(name){ const m = [...String(name||'').matchAll(/(\d+)\s*개(?!월|입)/g)].pop(); return m ? Math.max(1, parseInt(m[1])||1) : 1; }
-function _rgSalesOf(r){ return Math.max(0, (Number(r.amount)||0) - (Number(r.discount)||0)); }
+// 쿠팡 매출내역(정산) — 주문번호 → { sale, coupon, fee, settle }. 배송 완료 뒤 하루 한 번 서버에 쌓임(오전 6시)
+var _rgSettle = {};
+function _rgSettleOf(r){ return (_rgSettle && r) ? _rgSettle[String(r.external_order_id||'')] || null : null; }
+function _rgCouponOf(r){
+  const c = rgLoadFee().coupons || {};
+  return (Number(c[_rgUnitsPer(r.name)]) || 0) * (Number(r.qty) || 1);
+}
+// 매출 = 정산 데이터가 있으면 실제 판매금액 − 판매자 쿠폰, 없으면 주문금액 − 쿠폰(옵션별 설정값)
+function _rgSalesOf(r){
+  const st = _rgSettleOf(r);
+  if (st) return Math.max(0, st.sale - st.coupon);
+  return Math.max(0, (Number(r.amount)||0) - (Number(r.discount)||0) - _rgCouponOf(r));
+}
+// 수수료 = 정산 데이터가 있으면 실제 판매수수료(부가세 포함) + 개당 물류비, 없으면 수수료율 + 개당 물류비
+function _rgFeeOf(r, units){
+  const f = rgLoadFee(), st = _rgSettleOf(r), amt = _rgSalesOf(r);
+  return (st ? st.fee : Math.round(amt * (f.pct/100))) + Math.round(f.perUnit * units);
+}
 // ── 어느 날 보고에 넣을지: 자정이 아니라 "보고서를 받은 시각" 기준 ──
 // 보고서 이미지(PNG)를 받은 시각을 그날의 마감으로 기록(처음 받은 시각, 여러 PC 공유). 마감 뒤에 결제된 판매는 다음 날 보고로.
 // 보고서를 안 받은 지난 날은 카드의 "기본 마감 시각"(기본 16:00)을 마감으로 봄. 오늘은 아직 안 받았으면 지금까지 전부 오늘.
@@ -22092,7 +22114,7 @@ function _rgProfitRows(db){
         taxable: saved.taxable != null ? !!saved.taxable : _rgDefaultTaxable(db, biz) };
     }
     const row = out[key], qty = Number(r.qty) || 1, units = per * qty, amt = _rgSalesOf(r);
-    const feeAmt = Math.round(amt * (f.pct/100)) + Math.round(f.perUnit * units);
+    const feeAmt = _rgFeeOf(r, units);
     row.count++; row.qtySum += units; row.sales += amt; row.fee += feeAmt;
     // 사람별 검산에 결제 날짜·시각 같이 표시(다른 날 결제분이 섞여 들어와도 구분되게) — 예: "로켓그로스 12/7 19:41"
     const t = r.paid_at ? new Date(r.paid_at).toLocaleString('ko-KR', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Seoul' }).replace(/\.\s*/g, '/').replace(/\/\s*(\d{2}:)/, ' $1').replace(/\/$/, '') : '';
@@ -22105,7 +22127,9 @@ function rgSaveSettings(){
   const perUnit = parseFloat(document.getElementById('rgPerUnit').value);
   const on = !!document.getElementById('rgOn').checked;
   const cutTime = (document.getElementById('rgCutTime') || {}).value || '16:00';
-  rgSaveFee({ pct: isNaN(pct) ? 12 : pct, perUnit: isNaN(perUnit) ? 0 : perUnit, on, cutTime });
+  const cpTxt = (document.getElementById('rgCoupons') || {}).value;
+  const coupons = (cpTxt != null && typeof _srParseCouponTiers === 'function') ? _srParseCouponTiers(cpTxt) : rgLoadFee().coupons;
+  rgSaveFee({ pct: isNaN(pct) ? 12 : pct, perUnit: isNaN(perUnit) ? 0 : perUnit, on, cutTime, coupons });
   renderRgCard();
   _rgRerender();
   if (typeof _poShowToast === 'function') _poShowToast('✅ 로켓그로스 설정 저장 — 보고서에 바로 반영');
@@ -22123,9 +22147,27 @@ function rgRecentEnsure(force){
       if (r.ok) rows = (await r.json()) || []; else err = '서버 응답 ' + r.status;
     } catch(e) { err = '연결 실패'; }
     const changed = JSON.stringify(rows||[]) !== JSON.stringify((_rgRecent && _rgRecent.rows) || []);
+    // 이 주문들의 쿠팡 정산(매출내역)도 같이 — 있으면 실제 매출·수수료로 계산
+    let settleChanged = false;
+    try {
+      const ids = [...new Set((rows||[]).map(x => String(x.external_order_id||'')).filter(Boolean))];
+      if (ids.length) {
+        const r2 = await fetch(_SB_URL + '/rest/v1/rpc/settlement_for', { method:'POST', headers: Object.assign({'Content-Type':'application/json'}, _sbH()), body: JSON.stringify({ ids }) });
+        if (r2.ok) {
+          const m = {};
+          for (const x of (await r2.json()) || []) {
+            const k = String(x.order_id);
+            const g = (m[k] = m[k] || { sale:0, coupon:0, fee:0, settle:0, date: x.recognition_date });
+            g.sale += Number(x.sale_amount)||0; g.coupon += Number(x.coupon)||0; g.fee += Number(x.service_fee)||0; g.settle += Number(x.settlement_amount)||0;
+          }
+          settleChanged = JSON.stringify(m) !== JSON.stringify(_rgSettle || {});
+          _rgSettle = m;
+        }
+      }
+    } catch(_){}
     _rgRecent = { rows, at: Date.now(), err, loading: false };
     try { renderRgCard(); } catch(_){}
-    if (changed) _rgRerender();
+    if (changed || settleChanged) _rgRerender();
   })();
 }
 function rgRefresh(){ rgRecentEnsure(true); }
@@ -22144,6 +22186,7 @@ function renderRgCard(){
   const f = rgLoadFee();
   const set = (id, v, prop) => { const e = document.getElementById(id); if (e && document.activeElement !== e) e[prop||'value'] = v; };
   set('rgFeePct', f.pct); set('rgPerUnit', f.perUnit); set('rgOn', f.on, 'checked'); set('rgCutTime', f.cutTime);
+  set('rgCoupons', Object.keys(f.coupons||{}).map(Number).sort((a,b)=>a-b).map(k => `${k}:${f.coupons[k]}`).join(', '));
   const date = _rgDate();
   rgRecentEnsure(false);
   const rc = _rgRecent || {};
@@ -22176,12 +22219,13 @@ function renderRgCard(){
       ${isCur ? `<span style="font-size:11px;color:#047857;font-weight:700">✅ 지금 보고일자 — 보고서에 포함${f.on?'':'(포함 꺼짐)'}</span>` : `<button class="btn btn-sm" style="margin-left:auto;font-size:11px" onclick="rgUseDate('${d}')">📅 이 날짜로 보고</button>`}
     </div>`;
     const body = list.map(r => {
-      const disc = Number(r.discount)||0;
+      const st = _rgSettleOf(r);
+      const disc = st ? st.coupon : (Number(r.discount)||0) + _rgCouponOf(r);
       const payD = _rgKstDate(Date.parse(r.paid_at));
       const moved = payD !== d;
       const carried = moved && d === RG_FIRST_REPORT_DATE && payD < _rgAddDays(d, -1);
       const movedTxt = carried ? '로켓그로스 탭 생기기 전 판매 → 첫 보고에 포함' : '전날 마감 뒤 결제 → 이 날 보고';
-      return `<tr><td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${escHtml(tm(r))}${moved?`<div style="font-size:10px;color:#b45309">${movedTxt}</div>`:''}</td><td style="padding:5px 8px;white-space:nowrap">${escHtml(_rgBiz(r.account_id))}</td><td style="padding:5px 8px">${escHtml(_rgUnitsPer(r.name) + '개 묶음')} <span style="color:var(--text3);font-size:11px">${escHtml(r.name||'')}</span></td><td style="padding:5px 8px;text-align:right">${(Number(r.qty)||1)}</td><td style="padding:5px 8px;text-align:right;white-space:nowrap">${_rgSalesOf(r).toLocaleString()}원${disc?`<div style="font-size:10px;color:var(--text3)">쿠폰 -${disc.toLocaleString()}</div>`:''}</td></tr>`;
+      return `<tr><td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${escHtml(tm(r))}${moved?`<div style="font-size:10px;color:#b45309">${movedTxt}</div>`:''}</td><td style="padding:5px 8px;white-space:nowrap">${escHtml(_rgBiz(r.account_id))}</td><td style="padding:5px 8px">${escHtml(_rgUnitsPer(r.name) + '개 묶음')} <span style="color:var(--text3);font-size:11px">${escHtml(r.name||'')}</span></td><td style="padding:5px 8px;text-align:right">${(Number(r.qty)||1)}</td><td style="padding:5px 8px;text-align:right;white-space:nowrap">${_rgSalesOf(r).toLocaleString()}원${disc?`<div style="font-size:10px;color:var(--text3)">쿠폰 -${disc.toLocaleString()}${st?'':' (예상)'}</div>`:''}${st?`<div style="font-size:10px;color:#047857">✔ 쿠팡 정산 확인 · 수수료 ${st.fee.toLocaleString()}</div>`:''}</td></tr>`;
     }).join('');
     return `<div style="margin-bottom:10px">${head}<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid ${isCur?'#10b981':'var(--border)'};border-top:none">${body}</table></div>`;
   }).join('');
