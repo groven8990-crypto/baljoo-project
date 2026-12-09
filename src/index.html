@@ -17225,6 +17225,19 @@ function reconExportXlsx() {
   <!-- 매출 보고 패널 -->
   <div class="sr-sub-content active" id="srsub-sales">
   <div class="card">
+    <div class="card-title">🚀 쿠팡 로켓그로스 판매 <span style="font-size:11px;font-weight:400;color:var(--text3)">— 자동 수집 · 보고서에 자동 포함</span>
+      <button class="btn btn-sm" style="float:right;font-size:11px" onclick="rgRefresh()">🔄 새로고침</button></div>
+    <div class="alert alert-info" style="margin-bottom:10px;font-size:12px">아래에 <b>최근 14일</b> 로켓그로스 판매가 날짜별로 떠요. 보고서에는 <b>보고일자</b>(위 날짜 칸)와 같은 날 판매분만 들어가요 — 다른 날짜는 그 줄의 <b>📅 이 날짜로 보고</b>를 누르세요.<br>로켓그로스(쿠팡 창고 출고) 주문은 샵마인 파일에 없어서 서버가 <b>5분마다 쿠팡에서 직접</b> 받아와요(새 주문은 폰 알림도 와요). 보고일자에 결제된 판매분이 <b>매출 보고서</b>(사업자 표의 "쿠팡 로켓그로스" 줄)와 <b>매입/순이익</b>("마그네슘 (로켓그로스)" 줄)에 자동으로 들어가요. 발주서·지출결의서에는 안 들어가요(쿠팡이 배송).<br>
+      💡 매입단가는 매입/순이익 화면의 그 줄에서 바꿀 수 있어요(비어 있으면 일반 마그네슘 개당 매입단가 사용, 택배비 0원).</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
+      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">판매수수료율(%)</label><input class="inp" id="rgFeePct" type="number" step="0.1" style="width:110px;font-size:12px"></div>
+      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">개당 물류비(입출고·배송, 원)</label><input class="inp" id="rgPerUnit" type="number" step="1" style="width:150px;font-size:12px"></div>
+      <label style="display:flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;padding-bottom:8px"><input type="checkbox" id="rgOn"> 보고서에 포함</label>
+      <button class="btn btn-primary btn-sm" onclick="rgSaveSettings()" style="height:34px">저장</button>
+    </div>
+    <div id="rgList"></div>
+  </div>
+  <div class="card">
     <div class="card-title">🐟 디네트 발주서 (박대) 업로드 <span style="font-size:11px;font-weight:400;color:var(--text3)">— 선택</span></div>
     <div class="alert alert-info" style="margin-bottom:12px;font-size:12px">규격 컬럼(D열)에 <code>4p</code> / <code>3p</code> / <code>2p+</code> 가, 수량(E열)이 들어있는 발주 엑셀이에요. 묶음 할인 자동 계산해서 보고서에 합쳐줍니다.</div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
@@ -17421,19 +17434,6 @@ function reconExportXlsx() {
     <div id="mgrError" style="font-size:12px;color:var(--danger);margin-bottom:8px"></div>
     <button class="btn btn-primary" onclick="addMagnesiumReviewEntry()">+ 추가</button>
     <div id="mgrEntryList" style="margin-top:10px"></div>
-  </div>
-  <div class="card">
-    <div class="card-title">🚀 쿠팡 로켓그로스 판매 <span style="font-size:11px;font-weight:400;color:var(--text3)">— 자동 수집 · 보고서에 자동 포함</span>
-      <button class="btn btn-sm" style="float:right;font-size:11px" onclick="rgEnsure(_rgDate(), true)">🔄 새로고침</button></div>
-    <div class="alert alert-info" style="margin-bottom:10px;font-size:12px">로켓그로스(쿠팡 창고 출고) 주문은 샵마인 파일에 없어서 서버가 <b>5분마다 쿠팡에서 직접</b> 받아와요(새 주문은 폰 알림도 와요). 보고일자에 결제된 판매분이 <b>매출 보고서</b>(사업자 표의 "쿠팡 로켓그로스" 줄)와 <b>매입/순이익</b>("마그네슘 (로켓그로스)" 줄)에 자동으로 들어가요. 발주서·지출결의서에는 안 들어가요(쿠팡이 배송).<br>
-      💡 매입단가는 매입/순이익 화면의 그 줄에서 바꿀 수 있어요(비어 있으면 일반 마그네슘 개당 매입단가 사용, 택배비 0원).</div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
-      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">판매수수료율(%)</label><input class="inp" id="rgFeePct" type="number" step="0.1" style="width:110px;font-size:12px"></div>
-      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">개당 물류비(입출고·배송, 원)</label><input class="inp" id="rgPerUnit" type="number" step="1" style="width:150px;font-size:12px"></div>
-      <label style="display:flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;padding-bottom:8px"><input type="checkbox" id="rgOn"> 보고서에 포함</label>
-      <button class="btn btn-primary btn-sm" onclick="rgSaveSettings()" style="height:34px">저장</button>
-    </div>
-    <div id="rgList"></div>
   </div>
   <div class="card">
     <div class="card-title">🏷️ 상품명 별칭 관리</div>
@@ -22074,6 +22074,32 @@ function rgSaveSettings(){
   _rgRerender();
   if (typeof _poShowToast === 'function') _poShowToast('✅ 로켓그로스 설정 저장 — 보고서에 바로 반영');
 }
+// 카드에는 최근 14일 판매를 날짜별로 보여줌(보고일자만 보여주면 오늘 판매가 없을 때 빈 카드라 "안 뜬다"로 보였음)
+var _rgRecent = null;   // { rows, at, err, loading }
+function rgRecentEnsure(force){
+  if (_rgRecent && _rgRecent.loading) return;
+  if (!force && _rgRecent && Date.now() - (_rgRecent.at||0) < 5*60*1000) return;
+  _rgRecent = Object.assign({}, _rgRecent || {}, { loading: true });
+  (async () => {
+    let rows = _rgRecent.rows || [], err = '';
+    try {
+      const r = await fetch(_SB_URL + '/rest/v1/rpc/rg_sales_recent', { method:'POST', headers: Object.assign({'Content-Type':'application/json'}, _sbH()), body: JSON.stringify({ days: 14 }) });
+      if (r.ok) rows = (await r.json()) || []; else err = '서버 응답 ' + r.status;
+    } catch(e) { err = '연결 실패'; }
+    _rgRecent = { rows, at: Date.now(), err, loading: false };
+    try { renderRgCard(); } catch(_){}
+  })();
+}
+function rgRefresh(){ rgRecentEnsure(true); rgEnsure(_rgDate(), true); }
+// 그 날짜로 보고일자를 바꾸고 보고서·카드 다시 그림
+function rgUseDate(d){
+  const el = document.getElementById('srReportDate');
+  if (el) el.value = d;
+  rgEnsure(d);
+  renderRgCard();
+  _rgRerender();
+  if (typeof _poShowToast === 'function') _poShowToast(`📅 보고일자를 ${d}로 바꿨어요 — 그날 로켓그로스 판매가 보고서에 들어가요`);
+}
 function renderRgCard(){
   const el = document.getElementById('rgList');
   if (!el) return;
@@ -22082,32 +22108,36 @@ function renderRgCard(){
   set('rgFeePct', f.pct); set('rgPerUnit', f.perUnit); set('rgOn', f.on, 'checked');
   const date = _rgDate();
   rgEnsure(date);
-  const c = _rgCache[date] || {};
-  const dm = date.match(/(\d{4})-(\d{2})-(\d{2})/);
-  const dLabel = dm ? `${parseInt(dm[2])}/${parseInt(dm[3])}` : date;
-  if (c.loading && !c.rows) { el.innerHTML = '<p style="font-size:12px;color:var(--text3)">불러오는 중…</p>'; return; }
-  if (c.err && !(c.rows||[]).length) { el.innerHTML = `<p style="font-size:12px;color:var(--danger)">로켓그로스 판매를 못 불러왔어요 (${escHtml(c.err)}) — 🔄 새로고침을 눌러 다시 시도하세요.</p>`; return; }
-  const rows = c.rows || [];
-  if (!rows.length) { el.innerHTML = `<p style="font-size:12px;color:var(--text3)">${dLabel} 로켓그로스 판매가 아직 없어요. (서버가 5분마다 자동으로 받아와요)</p>`; return; }
-  const byOpt = {};
-  let tCnt = 0, tUnits = 0, tSales = 0, tFee = 0;
-  for (const r of rows) {
-    const per = _rgUnitsPer(r.name), qty = Number(r.qty)||1, amt = _rgSalesOf(r), units = per*qty;
-    const k = _rgBiz(r.account_id) + ' · ' + per + '개';
-    (byOpt[k] = byOpt[k] || { cnt:0, units:0, sales:0 });
-    byOpt[k].cnt++; byOpt[k].units += units; byOpt[k].sales += amt;
-    tCnt++; tUnits += units; tSales += amt; tFee += Math.round(amt*(f.pct/100)) + Math.round(f.perUnit*units);
-  }
-  const lines = rows.map(r => {
-    const t = r.paid_at ? new Date(r.paid_at).toLocaleTimeString('ko-KR', { hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul' }) : '';
-    const disc = Number(r.discount)||0;
-    return `<tr><td style="padding:5px 8px;color:var(--text3)">${escHtml(t)}</td><td style="padding:5px 8px">${escHtml(_rgBiz(r.account_id))}</td><td style="padding:5px 8px">${escHtml(r.name||'')}</td><td style="padding:5px 8px;text-align:right">${(Number(r.qty)||1)}</td><td style="padding:5px 8px;text-align:right">${_rgSalesOf(r).toLocaleString()}원${disc?`<div style="font-size:10px;color:var(--text3)">쿠폰 -${disc.toLocaleString()}</div>`:''}</td></tr>`;
+  rgRecentEnsure(false);
+  const rc = _rgRecent || {};
+  const fmtD = d => { const m = String(d).match(/(\d{4})-(\d{2})-(\d{2})/); if (!m) return d; const wd = '일월화수목금토'[new Date(Date.UTC(+m[1], +m[2]-1, +m[3])).getUTCDay()]; return `${parseInt(m[2])}/${parseInt(m[3])}(${wd})`; };
+  if (rc.loading && !rc.rows) { el.innerHTML = '<p style="font-size:12px;color:var(--text3)">불러오는 중…</p>'; return; }
+  if (rc.err && !(rc.rows||[]).length) { el.innerHTML = `<p style="font-size:12px;color:var(--danger)">로켓그로스 판매를 못 불러왔어요 (${escHtml(rc.err)}) — 🔄 새로고침을 눌러 다시 시도하세요.</p>`; return; }
+  const rows = rc.rows || [];
+  if (!rows.length) { el.innerHTML = '<p style="font-size:12px;color:var(--text3)">최근 14일 로켓그로스 판매가 없어요. (서버가 5분마다 자동으로 받아와요)</p>'; return; }
+  const byDate = {};
+  for (const r of rows) (byDate[r.d] = byDate[r.d] || []).push(r);
+  const dates = Object.keys(byDate).sort().reverse();
+  const tm = r => r.paid_at ? new Date(r.paid_at).toLocaleTimeString('ko-KR', { hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul' }) : '';
+  const blocks = dates.map(d => {
+    const list = byDate[d].slice().sort((a,b) => String(a.paid_at).localeCompare(String(b.paid_at)));
+    let cnt = 0, units = 0, sales = 0;
+    list.forEach(r => { cnt++; units += _rgUnitsPer(r.name) * (Number(r.qty)||1); sales += _rgSalesOf(r); });
+    const isCur = d === date;
+    const head = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:${isCur?'#ecfdf5':'var(--bg2,#f8fafc)'};border-radius:6px 6px 0 0;border:1px solid ${isCur?'#10b981':'var(--border)'}">
+      <b style="font-size:13px">${fmtD(d)}</b>
+      <span style="font-size:12px">${cnt}건 · ${units}개 · <b>${sales.toLocaleString()}원</b></span>
+      ${isCur ? `<span style="font-size:11px;color:#047857;font-weight:700">✅ 지금 보고일자 — 보고서에 포함${f.on?'':'(포함 꺼짐)'}</span>` : `<button class="btn btn-sm" style="margin-left:auto;font-size:11px" onclick="rgUseDate('${d}')">📅 이 날짜로 보고</button>`}
+    </div>`;
+    const body = list.map(r => {
+      const disc = Number(r.discount)||0;
+      return `<tr><td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${escHtml(tm(r))}</td><td style="padding:5px 8px;white-space:nowrap">${escHtml(_rgBiz(r.account_id))}</td><td style="padding:5px 8px">${escHtml(_rgUnitsPer(r.name) + '개 묶음')} <span style="color:var(--text3);font-size:11px">${escHtml(r.name||'')}</span></td><td style="padding:5px 8px;text-align:right">${(Number(r.qty)||1)}</td><td style="padding:5px 8px;text-align:right;white-space:nowrap">${_rgSalesOf(r).toLocaleString()}원${disc?`<div style="font-size:10px;color:var(--text3)">쿠폰 -${disc.toLocaleString()}</div>`:''}</td></tr>`;
+    }).join('');
+    return `<div style="margin-bottom:10px">${head}<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid ${isCur?'#10b981':'var(--border)'};border-top:none">${body}</table></div>`;
   }).join('');
-  const sum = Object.entries(byOpt).map(([k,v]) => `<span style="display:inline-block;margin:0 10px 4px 0">${escHtml(k)} <b>${v.cnt}건</b> (${v.units}개) ${v.sales.toLocaleString()}원</span>`).join('');
-  el.innerHTML = `
-    <div style="font-size:12px;margin-bottom:6px"><b>${dLabel} 합계: ${tCnt}건 · ${tUnits}개 · 매출 ${tSales.toLocaleString()}원</b> <span style="color:var(--text3)">· 수수료·물류비 약 ${tFee.toLocaleString()}원</span>${f.on?'':' <span style="color:var(--warn)">(보고서 포함 꺼짐)</span>'}</div>
-    <div style="font-size:12px;color:var(--text2);margin-bottom:6px">${sum}</div>
-    <table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:var(--bg2,#f8fafc)"><th style="padding:5px 8px;text-align:left">결제</th><th style="padding:5px 8px;text-align:left">사업자</th><th style="padding:5px 8px;text-align:left">상품</th><th style="padding:5px 8px;text-align:right">수량</th><th style="padding:5px 8px;text-align:right">매출</th></tr></thead><tbody>${lines}</tbody></table>`;
+  const curHas = !!byDate[date];
+  const note = curHas ? '' : `<p style="font-size:12px;color:var(--text3);margin:0 0 8px">지금 보고일자(${fmtD(date)})에는 로켓그로스 판매가 없어요. 다른 날짜를 보고하려면 아래 📅 버튼을 누르세요.</p>`;
+  el.innerHTML = note + blocks;
 }
 // 매출 보고서(srBrandSection) 안에 끼워 넣을 섹션 — 사업자(co)별로 그 사업자의 입력분만 집계.
 // 실제 주문(allOrders)과는 완전히 별개 데이터라 총 매출액/플랫폼별 표에는 안 섞이고, 이
