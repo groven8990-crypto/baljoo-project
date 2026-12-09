@@ -231,3 +231,74 @@ export const fetchRgOrders: Adapter = async (account, since, now) => {
   } while (nextToken && ++guard < 50);
   return out;
 };
+
+// ── 매출내역(정산) ─────────────────────────────────────────
+// 배송이 끝나 매출로 잡힌(매출인식일) 주문별 실제 판매금액 · 판매수수료 · 정산금액. 인식일은 어제까지만 조회 가능,
+// 한 번에 최대 31일. 칸 이름이 문서마다 조금씩 달라 후보를 여러 개 보고, 숫자 원본은 detail 로 남겨 검증에 씀.
+export interface Settlement {
+  order_id: string;
+  item_key: string;
+  sale_type: string;
+  recognition_date: string | null;
+  settlement_date: string | null;
+  product_name: string | null;
+  qty: number;
+  sale_amount: number;
+  service_fee: number;
+  settlement_amount: number;
+  detail: Record<string, number>;
+}
+function ymdDash(d: Date): string {
+  const k = new Date(d.getTime() + 9 * 3600_000);
+  return `${k.getUTCFullYear()}-${pad(k.getUTCMonth() + 1)}-${pad(k.getUTCDate())}`;
+}
+// deno-lint-ignore no-explicit-any
+function numDetail(...srcs: any[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const src of srcs) {
+    for (const [k, v] of Object.entries(src ?? {})) {
+      if (typeof v === "object" || v == null || v === "" || !Number.isFinite(Number(v))) continue;
+      if (/id$|Id$|date|Date|At$/.test(k)) continue;
+      out[k] = Number(v);
+    }
+  }
+  return out;
+}
+export async function fetchRevenue(account: { secret_ref: string }, from: Date, to: Date): Promise<Settlement[]> {
+  const ref = account.secret_ref;
+  const vendorId = secret(`COUPANG_${ref}_VENDOR_ID`);
+  const path = "/v2/providers/openapi/apis/api/v1/revenue-history";
+  const out: Settlement[] = [];
+  let token = "";
+  let guard = 0;
+  do {
+    const p = new URLSearchParams({ vendorId, recognitionDateFrom: ymdDash(from), recognitionDateTo: ymdDash(to), token, maxPerPage: "50" });
+    const body = await cpGet(ref, path, p);
+    if (body?.data != null && !Array.isArray(body.data)) {
+      throw new Error(`매출내역 응답 형식 확인 필요: data 안 칸 = ${Object.keys(body.data).slice(0, 10).join(",")}`);
+    }
+    for (const o of body.data ?? []) {
+      if (o?.orderId == null) continue;
+      const items = Array.isArray(o.items) && o.items.length ? o.items : (Array.isArray(o.orderItems) && o.orderItems.length ? o.orderItems : [o]);
+      items.forEach((it: Record<string, unknown>, i: number) => {
+        const n = (v: unknown) => Math.round(Number(v) || 0);
+        out.push({
+          order_id: String(o.orderId),
+          item_key: String(it.vendorItemId ?? it.productId ?? i),
+          sale_type: String(o.saleType ?? it.saleType ?? ""),
+          recognition_date: (o.recognitionDate ?? null) as string | null,
+          settlement_date: (o.settlementDate ?? o.finalSettlementDate ?? null) as string | null,
+          product_name: ([it.productName, it.vendorItemName].filter(Boolean).join(" ") || null) as string | null,
+          qty: Math.max(0, n(it.quantity ?? it.salesQuantity ?? 1)),
+          sale_amount: n(it.saleAmount ?? it.salePrice),
+          service_fee: n(it.serviceFee) + n(it.serviceFeeVat),
+          settlement_amount: n(it.settlementAmount),
+          detail: numDetail(it),
+        });
+      });
+    }
+    token = String(body.nextToken ?? "").trim();
+    if (body.hasNext === false) token = "";
+  } while (token && ++guard < 100);
+  return out;
+}
