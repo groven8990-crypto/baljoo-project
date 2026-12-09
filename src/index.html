@@ -22022,7 +22022,10 @@ function _rgReportDate(paidAt){
 function rgRows(date){
   if (!_rgRecent || !Array.isArray(_rgRecent.rows)) return [];
   date = date || _rgDate();
-  return _rgRecent.rows.filter(r => _rgReportDate(r.paid_at) === date);
+  // 겹침 방지 안전장치: 같은 주문번호가 업로드한 샵마인 파일(일반 주문)에 이미 있으면 그 주문은 일반 매출로만 잡고 여기선 뺌
+  // (로켓그로스 주문은 샵마인·발주 주문에 안 나오는 게 정상 — 혹시 섞여 들어와도 두 번 잡히지 않게)
+  const have = new Set((Array.isArray(allOrders) ? allOrders : []).map(o => String(o.order_no||'').trim()).filter(Boolean));
+  return _rgRecent.rows.filter(r => _rgReportDate(r.paid_at) === date && !have.has(String(r.external_order_id||'').trim()));
 }
 function rgEnsure(date, force){ rgRecentEnsure(!!force); }
 function _rgRerender(){
