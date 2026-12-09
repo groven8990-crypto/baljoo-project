@@ -234,7 +234,7 @@ export const fetchRgOrders: Adapter = async (account, since, now) => {
 
 // ── 매출내역(정산) ─────────────────────────────────────────
 // 배송이 끝나 매출로 잡힌(매출인식일) 주문별 실제 판매금액 · 판매수수료 · 정산금액. 인식일은 어제까지만 조회 가능,
-// 한 번에 최대 31일. 칸 이름이 문서마다 조금씩 달라 후보를 여러 개 보고, 숫자 원본은 detail 로 남겨 검증에 씀.
+// 한 번에 1달 미만("Date range period must be less than 1 months"). 칸 이름이 문서마다 조금씩 달라 후보를 여러 개 보고, 숫자 원본은 detail 로 남겨 검증에 씀.
 export interface Settlement {
   order_id: string;
   item_key: string;
