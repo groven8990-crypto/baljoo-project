@@ -22094,7 +22094,8 @@ function _rgProfitRows(db){
     const row = out[key], qty = Number(r.qty) || 1, units = per * qty, amt = _rgSalesOf(r);
     const feeAmt = Math.round(amt * (f.pct/100)) + Math.round(f.perUnit * units);
     row.count++; row.qtySum += units; row.sales += amt; row.fee += feeAmt;
-    const t = r.paid_at ? new Date(r.paid_at).toLocaleTimeString('ko-KR', { hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul' }) : '';
+    // 사람별 검산에 결제 날짜·시각 같이 표시(다른 날 결제분이 섞여 들어와도 구분되게) — 예: "로켓그로스 12/7 19:41"
+    const t = r.paid_at ? new Date(r.paid_at).toLocaleString('ko-KR', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Seoul' }).replace(/\.\s*/g, '/').replace(/\/\s*(\d{2}:)/, ' $1').replace(/\/$/, '') : '';
     row.orderDetail.push({ recv_name: '로켓그로스 ' + t, ship_key: '', order_no: 'RG' + r.external_order_id, qty, units, salesAmt: amt, feeRate: amt > 0 ? feeAmt / amt : 0, isReview: false });
   }
   return Object.values(out);
