@@ -22573,6 +22573,16 @@ function srPurchaseUnits(o){
   // 또또컴퍼니 주문은 매입단가를 "또또 발주서에 적힌 품목 그대로"(예: 포켓누룽지 480g*2 한 묶음 = 21,000원) 등록하니까
   // 매입수량은 또또 발주서의 수량만 셈 — 등록 코드의 "-2"(코드수량)까지 곱하면 한 묶음을 2개로 봐서 매입이 두 배(마이너스)로 잡혔음
   if (/^그린켐/.test(String(o.order_no||'')) || String(o.shop_mall||'') === 'B2B-그린켐') return (o.gr_sets != null ? Number(o.gr_sets) : Number(o.qty)) || 1;
+  // 생선상륙 순살갈치(쿠팡 "270g 2팩/4팩/6팩" 상품) — 코드의 "2팩" 키워드가 상품명 "2팩/4팩/6팩"에 걸려서 4팩·6팩 주문도
+  // 코드수량 2로 잡혀 매입이 2팩분(2×2,900+배송비)만 계산됐음 → 고객이 고른 옵션("270g 4개")의 팩 수로 셈
+  if (o.vendor_key === '생선상륙' && /2팩\s*\/\s*4팩\s*\/\s*6팩/.test(String(o.product||''))) {
+    for (const s of [o.disp_opt, o.option_name, o.select_opt]) {
+      const t = String(s||'');
+      if (/\d+\s*팩\s*\//.test(t)) continue;  // "2팩/4팩/6팩" 같은 상품명 문구는 건너뜀
+      const m = t.match(/(\d+)\s*(?:개|팩)(?!입)/);
+      if (m) return (Number(o.qty)||1) * (parseInt(m[1]) || 1);
+    }
+  }
   if (o.vendor_key === '동일') {
     const n = srNormalizeForPurchase(o);
     const m = n.option.match(/(\d+)/);
