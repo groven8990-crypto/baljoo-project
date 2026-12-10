@@ -22171,6 +22171,13 @@ function rgRecentEnsure(force){
   })();
 }
 function rgRefresh(){ rgRecentEnsure(true); }
+// 로켓그로스 카드의 지난 날짜 펼침 상태(이 화면에서만 기억)
+var _rgOpenDays = new Set();
+function rgToggleDay(d){
+  if (d === _rgDate()) return;  // 지금 보고일자는 항상 펼침
+  if (_rgOpenDays.has(d)) _rgOpenDays.delete(d); else _rgOpenDays.add(d);
+  try { renderRgCard(); } catch(_){}
+}
 // 그 날짜로 보고일자를 바꾸고 보고서·카드 다시 그림
 function rgUseDate(d){
   const el = document.getElementById('srReportDate');
@@ -22212,11 +22219,14 @@ function renderRgCard(){
     let cnt = 0, units = 0, sales = 0;
     list.forEach(r => { cnt++; units += _rgUnitsPer(r.name) * (Number(r.qty)||1); sales += _rgSalesOf(r); });
     const isCur = d === date;
-    const head = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:${isCur?'#ecfdf5':'var(--bg2,#f8fafc)'};border-radius:6px 6px 0 0;border:1px solid ${isCur?'#10b981':'var(--border)'}">
+    // 이미 보고 들어간(지금 보고일자가 아닌) 날짜는 기본 접힘 — 머리 줄을 누르면 펼침/접힘(사장님 요청 12/11)
+    const open = isCur || (_rgOpenDays && _rgOpenDays.has(d));
+    const head = `<div onclick="rgToggleDay('${d}')" title="눌러서 펼치기/접기" style="cursor:pointer;user-select:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:${isCur?'#ecfdf5':'var(--bg2,#f8fafc)'};border-radius:${open?'6px 6px 0 0':'6px'};border:1px solid ${isCur?'#10b981':'var(--border)'}">
+      <span style="font-size:11px;color:var(--text3);width:12px">${open?'▼':'▶'}</span>
       <b style="font-size:13px">${fmtD(d)}</b>
       <span style="font-size:12px">${cnt}건 · ${units}개 · <b>${sales.toLocaleString()}원</b></span>
       <span style="font-size:10px;color:var(--text3)">${cutLabel(d)}</span>
-      ${isCur ? `<span style="font-size:11px;color:#047857;font-weight:700">✅ 지금 보고일자 — 보고서에 포함${f.on?'':'(포함 꺼짐)'}</span>` : `<button class="btn btn-sm" style="margin-left:auto;font-size:11px" onclick="rgUseDate('${d}')">📅 이 날짜로 보고</button>`}
+      ${isCur ? `<span style="font-size:11px;color:#047857;font-weight:700">✅ 지금 보고일자 — 보고서에 포함${f.on?'':'(포함 꺼짐)'}</span>` : `<button class="btn btn-sm" style="margin-left:auto;font-size:11px" onclick="event.stopPropagation();rgUseDate('${d}')">📅 이 날짜로 보고</button>`}
     </div>`;
     const body = list.map(r => {
       const st = _rgSettleOf(r);
@@ -22227,6 +22237,7 @@ function renderRgCard(){
       const movedTxt = carried ? '로켓그로스 탭 생기기 전 판매 → 첫 보고에 포함' : '전날 마감 뒤 결제 → 이 날 보고';
       return `<tr><td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${escHtml(tm(r))}${moved?`<div style="font-size:10px;color:#b45309">${movedTxt}</div>`:''}</td><td style="padding:5px 8px;white-space:nowrap">${escHtml(_rgBiz(r.account_id))}</td><td style="padding:5px 8px">${escHtml(_rgUnitsPer(r.name) + '개 묶음')} <span style="color:var(--text3);font-size:11px">${escHtml(r.name||'')}</span></td><td style="padding:5px 8px;text-align:right">${(Number(r.qty)||1)}</td><td style="padding:5px 8px;text-align:right;white-space:nowrap">${_rgSalesOf(r).toLocaleString()}원${disc?`<div style="font-size:10px;color:var(--text3)">쿠폰 -${disc.toLocaleString()}${st?'':' (예상)'}</div>`:''}${st?`<div style="font-size:10px;color:#047857">✔ 쿠팡 정산 확인 · 수수료 ${st.fee.toLocaleString()}</div>`:''}</td></tr>`;
     }).join('');
+    if (!open) return `<div style="margin-bottom:10px">${head}</div>`;
     return `<div style="margin-bottom:10px">${head}<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid ${isCur?'#10b981':'var(--border)'};border-top:none">${body}</table></div>`;
   }).join('');
   const curHas = !!byDate[date];
