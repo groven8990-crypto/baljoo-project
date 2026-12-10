@@ -22653,6 +22653,36 @@ const LS_PURCHASE_OVERRIDES = 'yb_purchase_overrides';
 // OVERRIDES 저장 형식: { "vendor|item|option||order_no": { boxes? }, ... }  (주문별 수동 보정)
 function srLoadPurchaseDB(){ try { return JSON.parse(localStorage.getItem(LS_PURCHASE_PRICES)||'{}'); } catch { return {}; } }
 function srSavePurchaseDB(db){ try { localStorage.setItem(LS_PURCHASE_PRICES, JSON.stringify(db)); } catch(e){} }
+// MAC컴퍼니 삼겹살 매입가 변경: 1kg당 8,500원(사장님 12/10). 매입단가는 PC마다 브라우저에만 저장돼 있어서, 앱이 켜질 때
+// 각 PC에서 한 번씩 ① 매입/순이익의 삼겹살 줄(사업자·중량 옵션 전부, MAC 단가는 1kg당) ② 매입단가표의 MAC컴퍼니 삼겹살 단가를 바꿈.
+// 이후 사장님이 직접 고친 값은 그대로 둠(한 번만 실행). 새로 생기는 삼겹살 줄도 기본값 8,500원
+var MAC_SAMGYEOP_COST = 8500;
+(function _macSamgyeopCost8500(){
+  try {
+    if (localStorage.getItem('yb_mac_samgyeop_8500_v1')) return;
+    const db = JSON.parse(localStorage.getItem('yb_purchase_prices') || '{}') || {};
+    let n = 0;
+    for (const k of Object.keys(db)) {
+      const p = k.split('|');
+      if (p[1] === 'MAC컴퍼니' && /삼겹/.test(p[2] || '')) { db[k] = Object.assign({}, db[k], { unit: MAC_SAMGYEOP_COST, updatedAt: new Date().toISOString() }); n++; }
+    }
+    if (n) localStorage.setItem('yb_purchase_prices', JSON.stringify(db));
+    const items = JSON.parse(localStorage.getItem('baljoo_priceItems') || '[]') || [];
+    let m = 0;
+    for (const it of items) {
+      if (String(it.vendor||'').trim() === 'MAC컴퍼니' && /삼겹/.test(String(it.name||''))) {
+        const num = v => parseFloat(String(v==null?'':v).replace(/,/g,''));
+        const oldP = num(it.price), qty = num(it.qty) || 1, ship = num(it.ship) || 0, total = num(it.total);
+        // 총매입가가 "단가×수량+배송비"로 적혀 있던 줄이면 같이 맞춰 줌
+        if (!isNaN(total) && !isNaN(oldP) && Math.round(total) === Math.round(oldP * qty + ship)) it.total = String(MAC_SAMGYEOP_COST * qty + ship);
+        it.price = String(MAC_SAMGYEOP_COST); m++;
+      }
+    }
+    if (m) localStorage.setItem('baljoo_priceItems', JSON.stringify(items));
+    localStorage.setItem('yb_mac_samgyeop_8500_v1', '1');
+    if (n || m) console.log(`[매입가] MAC컴퍼니 삼겹살 1kg 8,500원으로 변경 — 매입/순이익 ${n}줄, 매입단가표 ${m}줄`);
+  } catch(e) { console.warn('MAC 삼겹살 매입가 변경 실패', e); }
+})();
 function srLoadOverridesDB(){ try { return JSON.parse(localStorage.getItem(LS_PURCHASE_OVERRIDES)||'{}'); } catch { return {}; } }
 function srSaveOverridesDB(db){ try { localStorage.setItem(LS_PURCHASE_OVERRIDES, JSON.stringify(db)); } catch(e){} }
 function srOverrideKey(rowKey, orderNo){ return String(rowKey)+'||'+String(orderNo||''); }
@@ -22984,6 +23014,8 @@ function srBuildProfitRows(orders){
         if (Number(_reg.unit)) saved = Object.assign({}, _reg, saved, { unit: _reg.unit, shipFee: (saved.shipFee != null ? saved.shipFee : _reg.shipFee) });
       }
       let tableCost = (!saved.unit && (!isManualB2B || b2bName !== '그린켐')) ? priceLookupCost(o.vendor_key, norm.item) : null;
+      // MAC컴퍼니 삼겹살: 매입가 1kg당 8,500원(12/10~) — 직접 넣은 단가가 없으면 이 값
+      if (!saved.unit && o.vendor_key === 'MAC컴퍼니' && /삼겹/.test(String(norm.item||'') + String(o.product||'')) && typeof MAC_SAMGYEOP_COST !== 'undefined') tableCost = MAC_SAMGYEOP_COST;
       // 양파 옵션별 매입가(배송비 포함, 사장님 표 12/04) — 직접 넣은 매입단가가 없을 때만
       if (!saved.unit && /양파/.test(String(o.product||'') + ' ' + norm.item)) {
         const _kg = _onionKg(o.select_opt, o.disp_opt, norm.option, o.option_name);
