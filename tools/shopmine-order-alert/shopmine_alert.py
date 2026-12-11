@@ -162,7 +162,7 @@ def gui():
     return pyautogui, win32con, win32gui
 
 
-APP_VERSION = "2026-12-11a"
+APP_VERSION = "2026-12-11b"
 
 
 def proc_name(hwnd):
@@ -248,7 +248,11 @@ def run_steps(cfg):
     log("🖱 샵마인 자동 수집 중 — 마우스를 잠시 건드리지 마세요")
     for s in cfg["steps"]:
         if "key" in s:
-            pyautogui.press(s["key"])
+            k = str(s["key"]).lower()
+            if "+" in k:
+                pyautogui.hotkey(*[x.strip() for x in k.split("+") if x.strip()])  # 예: ctrl+a
+            else:
+                pyautogui.press(k)
         elif "click_rel" in s:
             pyautogui.click(origin[0] + s["click_rel"][0], origin[1] + s["click_rel"][1])
         elif "click" in s:  # 예전 설정(화면 절대 좌표)
@@ -282,13 +286,37 @@ def setup():
         else:
             print("   ⚠ 이 검은 창이 기록됐습니다. 샵마인 창을 클릭하지 않은 것 같아요 — 기본값으로 둡니다")
 
-    if input("\n4) 샵마인 버튼을 자동으로 누르게 할까요? (y/n) [y]: ").strip().lower() in ("", "y"):
+    record_steps(cfg)
+    save_config(cfg)
+    print(f"\n저장했습니다: {CONFIG_FILE}")
+    print("이제 python shopmine_alert.py 로 시작하세요.")
+
+
+ROUTE_GUIDE = """
+   ── 샵마인 자동 수집 순서 (사장님 샵마인 흐름) ──────────────────────
+    1. [신규주문] 탭 클릭
+    2. 주문 전체선택 칸 클릭 (필요하면)
+    3. [발송처리] 버튼 클릭            → 기다릴 초 5
+    4. 확인 창이 뜨면: 키보드 enter    → 기다릴 초 3   (주문이 없을 때 뜨는 안내 창도 enter 로 닫힘)
+    5. [발송대기] 탭 클릭
+    6. [수집하기] 버튼 클릭 (또는 키 f5) → 기다릴 초 60 (수집이 끝날 때까지)
+    7. [엑셀파일생성] 버튼 클릭        → 기다릴 초 5
+    8. 저장 창: 키보드 enter (또는 [저장] 버튼) → 기다릴 초 5
+   ※ 새 주문은 [신규주문]에서 발송처리를 해야 [발송대기]로 넘어가 엑셀에 들어갑니다 — 3~4번을 꼭 넣어 주세요.
+   ※ 발송처리를 하면 쇼핑몰 주문 상태도 '상품준비중'으로 바뀝니다(평소 하시던 그대로).
+   ─────────────────────────────────────────────────────────────────
+"""
+
+
+def record_steps(cfg):
+    """샵마인에서 누를 버튼 · 키를 순서대로 기록 (마우스 위치 + Enter = 버튼, 키 이름 입력 = 키보드)"""
+    if input("\n4) 샵마인 버튼을 자동으로 누르게 할까요? (y/n) [y]: ").strip().lower() not in ("", "y"):
+        cfg["steps"] = []
+        return
+    if True:
         pyautogui, _, _ = gui()
         steps = []
-        if input("   먼저 F5(수집하기) 키를 누를까요? (y/n) [y]: ").strip().lower() in ("", "y"):
-            w = input("   수집이 끝날 때까지 기다릴 초 [60]: ").strip()
-            steps.append({"key": "f5", "wait": int(w or 60)})
-        print("\n   이제 누를 버튼을 순서대로 기록합니다 (예: 엑셀파일생성 → 저장/확인).")
+        print(ROUTE_GUIDE)
         _, _, win32gui = gui()
         me = win32gui.GetForegroundWindow()  # 이 검은 창 — 샵마인을 키운 뒤 다시 앞으로 가져와 Enter 를 받기 위해
         origin = focus_shopmine(cfg)
@@ -301,24 +329,33 @@ def setup():
         except Exception:
             pass
         print("   샵마인 창을 화면 가득 키웠습니다 (자동 수집 때도 똑같이 키운 뒤 누릅니다).")
-        print("   샵마인 버튼 위에 마우스를 올려 두고(클릭 X), 키보드 Enter 를 '한 번' 누르세요.")
+        print("   · 버튼: 샵마인 버튼 위에 마우스를 올려 두고(클릭 X) 이 창에서 그냥 Enter")
+        print("   · 키보드 키: 키 이름을 쓰고 Enter (예: enter, esc, f5, tab, ctrl+a)")
+        print("   · 다 했으면 q")
+        keys_ok = ("enter", "esc", "tab", "space", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+                   "up", "down", "left", "right", "home", "end", "delete", "backspace")
         while True:
-            a = input(f"   [{len(steps) + 1}번째] 버튼 위에 마우스 → Enter (끝이면 q): ").strip().lower()
+            a = input(f"   [{len(steps) + 1}번째] 버튼이면 Enter · 키면 키 이름 · 끝이면 q: ").strip().lower()
             if a == "q":
                 break
+            if a:
+                parts = [x.strip() for x in a.split("+")]
+                if not all(p in keys_ok or p in ("ctrl", "alt", "shift") or (len(p) == 1 and p.isalnum()) for p in parts):
+                    print("     ⚠ 모르는 키예요 — enter, esc, f5, tab, ctrl+a 처럼 써 주세요")
+                    continue
+                w = input(f"     키 [{a}] 기록 — 누른 뒤 기다릴 초 [3]: ").strip()
+                steps.append({"key": a, "wait": int(w or 3)})
+                continue
             x, y = pyautogui.position()
-            w = input(f"     ({x}, {y}) 기록 — 누른 뒤 기다릴 초 [5]: ").strip()
+            w = input(f"     버튼 ({x}, {y}) 기록 — 누른 뒤 기다릴 초 [5]: ").strip()
             steps.append({"click_rel": [x - origin[0], y - origin[1]], "wait": int(w or 5)})
-            print("     ※ 버튼이 하나 더 있을 때만 다음 버튼 위에 마우스 → Enter, 없으면 q")
+        print("\n   기록한 순서:")
+        for i, st in enumerate(steps, 1):
+            print(f"    {i}. " + (f"키 {st['key']}" if "key" in st else f"버튼 {st['click_rel']}") + f" → {st['wait']}초")
         cfg["steps"] = steps
         m = input(f"\n5) 몇 분마다 자동으로 누를까요? [{cfg['interval_min']}]: ").strip()
         if m:
             cfg["interval_min"] = int(m)
-    else:
-        cfg["steps"] = []
-    save_config(cfg)
-    print(f"\n저장했습니다: {CONFIG_FILE}")
-    print("이제 python shopmine_alert.py 로 시작하세요.")
 
 
 UPDATE_URL = "https://groven8990-crypto.github.io/baljoo-project/pc/shopmine_alert.py"
@@ -422,6 +459,13 @@ if __name__ == "__main__":
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
     if arg == "--setup":
         setup()
+    elif arg == "--steps":
+        # 샵마인 누르는 순서만 다시 기록 (연동 키 · 폴더는 그대로)
+        self_update()
+        c = load_config()
+        record_steps(c)
+        save_config(c)
+        print(f"\n저장했습니다: {CONFIG_FILE} — 알리미를 껐다 켜면 새 순서로 돌아요")
     elif arg == "--test":
         test()
     elif arg == "--windows":
