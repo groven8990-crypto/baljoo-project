@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-샵마인 신규 주문 → 발주 알리미 폰 푸시 (Windows)
+샵마인 자동수집 (Windows) — 샵마인 버튼을 대신 눌러 주문 엑셀 저장 · 서버로 전송 · 자동 발주 "지금 수집" 요청 처리
+(폰 앱 '발주 알리미'와는 다른 PC 프로그램)
 
 샵마인을 켜 둔 PC 에서 실행합니다.
   1) 정해진 간격마다 샵마인 화면에서 [수집하기] → [엑셀파일생성] 을 자동으로 누르고 (setup 에서 기록한 순서대로)
@@ -162,7 +163,7 @@ def gui():
     return pyautogui, win32con, win32gui
 
 
-APP_VERSION = "2026-12-11b"
+APP_VERSION = "2026-12-11c"
 
 
 def proc_name(hwnd):
@@ -264,7 +265,7 @@ def run_steps(cfg):
 def setup():
     self_update()
     cfg = load_config()
-    print("=== 발주 알리미 · 샵마인 연동 설정 ===\n")
+    print("=== 샵마인 자동수집 설정 ===\n")
     k = input(f"1) 연동 키 (발주 자동화와 같은 키){' [그대로 두려면 Enter]' if cfg['sync_key'] else ''}: ").strip()
     if k:
         cfg["sync_key"] = k
@@ -383,7 +384,10 @@ def ensure_autostart():
     try:
         import win32com.client
         startup = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup"
-        lnk = startup / "발주 알리미.lnk"
+        old = startup / "발주 알리미.lnk"   # 예전 이름 — 폰 앱 이름과 같아 헷갈려서 바꿈
+        if old.exists():
+            old.unlink()
+        lnk = startup / "샵마인 자동수집.lnk"
         if lnk.exists():
             return
         sc = win32com.client.Dispatch("WScript.Shell").CreateShortcut(str(lnk))
