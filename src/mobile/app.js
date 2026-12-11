@@ -213,6 +213,75 @@ function listenB2B() {
     .subscribe();
 }
 
+// ── 발주 승인 탭: 발주 앱(샵마인 PC)이 준비한 발주처별 발주서를 보내기/보류 ─────────────
+const PO_STATUS = { pending: ['확인 대기', 'var(--warn)'], approved: ['보내는 중', 'var(--accent)'], held: ['보류', 'var(--ink3)'], sent: ['보냄', 'var(--ok)'], failed: ['실패', '#B91C1C'] };
+let poRows = [];
+
+async function loadPO() {
+  const since = shiftDay(kstToday(), -2);
+  const { data, error } = await db.from('po_approvals').select('*').gte('slot_date', since).order('created_at', { ascending: false }).limit(100);
+  if (error) { toast('발주 승인 목록을 불러오지 못했습니다'); return; }
+  poRows = data || [];
+  renderPO();
+}
+
+function renderPO() {
+  const list = $('poList');
+  if (!list) return;
+  if (!poRows.length) { list.innerHTML = '<div class="empty">아직 발주 승인 요청이 없습니다</div>'; return; }
+  const order = (r) => (r.status === 'pending' ? 0 : 1);
+  const rows = poRows.slice().sort((a, b) => order(a) - order(b) || String(b.created_at).localeCompare(String(a.created_at)));
+  list.replaceChildren(...rows.map((r) => {
+    const s = r.summary || {};
+    const c = document.createElement('div');
+    c.className = 'card';
+    const [label, color] = PO_STATUS[r.status] || [r.status, 'var(--ink3)'];
+    const when = new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' });
+    c.innerHTML = `
+      <div class="row"><span class="name" data-f="vendor" style="font-size:16px;font-weight:700"></span><span data-f="status" style="font-size:12px;font-weight:700"></span></div>
+      <span class="meta" data-f="meta"></span>
+      <div data-f="lines" style="font-size:13px;line-height:1.6;color:var(--ink2)"></div>
+      <div data-f="warn" class="notice warn" hidden style="font-size:12px;line-height:1.5"></div>
+      <div data-f="msg" class="meta" hidden></div>
+      <div data-f="btns" style="display:flex;gap:8px;margin-top:4px" hidden>
+        <button class="btn" type="button" data-act="approved">보내기</button>
+        <button class="btn ghost" type="button" data-act="held">보류</button>
+      </div>`;
+    const q = (f) => c.querySelector(`[data-f="${f}"]`);
+    q('vendor').textContent = r.vendor;
+    q('status').textContent = label;
+    q('status').style.color = color;
+    q('meta').textContent = `${s.count ?? (r.order_keys || []).length}건${s.units ? ` · ${s.units}개` : ''}${s.brands?.length ? ` · ${s.brands.join('/')}` : ''} · ${r.slot_time ? r.slot_time + ' 발주 · ' : ''}${when} 준비`;
+    const lines = Array.isArray(s.lines) ? s.lines : [];
+    q('lines').textContent = lines.map((l) => `${l.name} × ${l.qty}`).join('\n');
+    q('lines').style.whiteSpace = 'pre-line';
+    const warns = Array.isArray(s.warnings) ? s.warnings : [];
+    if (warns.length) { q('warn').hidden = false; q('warn').textContent = '⚠️ ' + warns.join('\n⚠️ '); q('warn').style.whiteSpace = 'pre-line'; }
+    if (r.message) { q('msg').hidden = false; q('msg').textContent = r.message; }
+    if (r.status === 'pending') {
+      q('btns').hidden = false;
+      q('btns').querySelectorAll('button').forEach((b) => {
+        b.onclick = async () => {
+          const act = b.dataset.act;
+          if (act === 'approved' && !confirm(`${r.vendor} 발주 메일을 보낼까요?`)) return;
+          const { error } = await db.from('po_approvals').update({ status: act, decided_at: new Date().toISOString(), decided_by: me?.name || '' })
+            .eq('id', r.id).eq('status', 'pending');
+          if (error) { toast('처리하지 못했습니다: ' + error.message); return; }
+          toast(act === 'approved' ? '보내기로 했어요 — 발주 앱이 곧 메일을 보내요' : '보류했어요');
+          loadPO();
+        };
+      });
+    }
+    return c;
+  }));
+}
+
+function listenPO() {
+  db.channel('po-live')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'po_approvals' }, () => { loadPO(); })
+    .subscribe();
+}
+
 // ── 탭 ──────────────────────────────────────────────────────
 // 모두 같은 현황 · 보고서 · 순마진 · 설정을 쓰고, 담당자(admin)만 B2B(문자매출) · CS 탭이 더 있습니다.
 const ICON = {
@@ -220,17 +289,18 @@ const ICON = {
   report: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
   margin: '<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>',
   b2b: '<path d="M3 21h18M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/>',
+  po: '<path d="M3 7h18v13H3z"/><path d="M3 7l9 6 9-6"/>',
   cs: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
 };
-const LABEL = { home: '현황', report: '보고서', margin: '순마진', b2b: 'B2B', cs: 'CS', settings: '설정' };
-const VIEW = { home: 'viewHome', report: 'viewReport', margin: 'viewMargin', b2b: 'viewB2B', cs: 'viewCS', settings: 'viewSettings' };
-const RENDER = { home: renderHome, report: renderReport, margin: renderMargin, settings: renderSettings };
+const LABEL = { home: '현황', po: '발주', report: '보고서', margin: '순마진', b2b: 'B2B', cs: 'CS', settings: '설정' };
+const VIEW = { home: 'viewHome', po: 'viewPO', report: 'viewReport', margin: 'viewMargin', b2b: 'viewB2B', cs: 'viewCS', settings: 'viewSettings' };
+const RENDER = { home: renderHome, po: () => loadPO(), report: renderReport, margin: renderMargin, settings: renderSettings };
 let tabs = [];
 let current = 'home';
 
 function buildTabs(isAdmin) {
-  tabs = isAdmin ? ['home', 'report', 'margin', 'b2b', 'cs', 'settings'] : ['home', 'report', 'margin', 'settings'];
+  tabs = isAdmin ? ['home', 'po', 'report', 'margin', 'b2b', 'cs', 'settings'] : ['home', 'report', 'margin', 'settings'];
   $('tabs').innerHTML = tabs.map((t) => `<button type="button" data-tab="${t}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[t]}</svg>${LABEL[t]}</button>`).join('');
   $('tabs').querySelectorAll('button').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
   const badge = `<span class="badge${isAdmin ? ' admin' : ''}">${isAdmin ? '담당자' : '보기 전용'}</span>`;
@@ -277,12 +347,13 @@ async function start(session) {
   buildTabs(isAdmin);
   initViews(db, me.role, showTab);
   initSettings(db, me, session.user, toast);
-  showTab(location.hash === '#orders' && isAdmin ? 'cs' : 'home');
+  showTab(location.hash === '#orders' && isAdmin ? 'cs' : (location.hash === '#po' && isAdmin ? 'po' : 'home'));
   listenReports();
   if (isAdmin) {
     await Promise.all([load(), loadB2B()]);
     listenRealtime();
     listenB2B();
+    listenPO();
   }
 }
 
@@ -297,7 +368,8 @@ $('loginForm').onsubmit = async (e) => {
   m.textContent = error ? '이메일 또는 비밀번호가 맞지 않습니다.' : '';
 };
 $('refresh').onclick = load;
-window.addEventListener('hashchange', () => { if (location.hash === '#orders') showTab('cs'); }); // 담당자가 아니면 현황으로
+window.addEventListener('hashchange', () => { if (location.hash === '#orders') showTab('cs'); else if (location.hash === '#po') showTab('po'); }); // 담당자가 아니면 현황으로
+$('poRefresh').onclick = () => loadPO();
 $('openForm').onclick = () => toggleForm(true);
 $('cancelForm').onclick = () => toggleForm(false);
 $('saleForm').onsubmit = saveSale;

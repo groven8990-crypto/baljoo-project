@@ -201,6 +201,17 @@ nav.tabs button[aria-current=page]{color:var(--accent);font-weight:700}
     <button class="btn ghost" id="logout" type="button">로그아웃</button>
   </main>
 </div>
+<div id="viewPO" hidden>
+  <header>
+    <div class="row">
+      <div><div class="sub">발주 앱이 준비한 발주서 — 보내기를 눌러야 발주처에 메일이 가요</div><h1>발주 승인</h1></div>
+      <button class="chip" id="poRefresh" aria-label="새로고침">새로고침</button>
+    </div>
+  </header>
+  <main>
+    <div id="poList"></div>
+  </main>
+</div>
 <div id="viewCS" hidden>
   <header>
     <div class="row">
