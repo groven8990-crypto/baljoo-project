@@ -251,7 +251,7 @@ function renderPO() {
     q('vendor').textContent = r.vendor;
     q('status').textContent = label;
     q('status').style.color = color;
-    q('meta').textContent = `${s.count ?? (r.order_keys || []).length}건${s.units ? ` · ${s.units}개` : ''}${s.brands?.length ? ` · ${s.brands.join('/')}` : ''} · ${r.slot_time ? r.slot_time + ' 발주 · ' : ''}${when} 준비`;
+    q('meta').textContent = `${s.count ?? (r.order_keys || []).length}건${s.units ? ` · ${s.units}개` : ''}${s.brands?.length ? ` · ${s.brands.join('/')}` : ''} · ${r.slot_time ? r.slot_time + ' 발주 · ' : ''}${s.cutoff ? s.cutoff + ' 샵마인 수집분까지' : when + ' 준비'}`;
     const lines = Array.isArray(s.lines) ? s.lines : [];
     q('lines').textContent = lines.map((l) => `${l.name} × ${l.qty}`).join('\n');
     q('lines').style.whiteSpace = 'pre-line';
