@@ -1724,6 +1724,21 @@ function mergeCustomVendorPrefixes(){
   }
 }
 mergeCustomVendorPrefixes();
+// 수기 입력(문자주문·기타 B2B·자사 매출)에서 처음 보는 공급처면 그 자리에서 새 발주처로 등록할지 물어봄
+// (코드 접두사 '발주처]' · 발주서 양식은 일비 양식으로 시작 — ⚙️ 코드 관리 → 📇 발주처 양식에서 바꿀 수 있음).
+// 예전엔 "코드 관리에서 먼저 등록하라"는 안내만 떠서 B2B 한 건 넣으려다 막혔음(월명수산 박대, 12/11)
+function _ensureVendorOrAsk(vendor, errEl){
+  if (VENDOR_PREFIXES[vendor] || loadCustomVendors()[vendor]) return true;
+  if (!confirm(`'${vendor}' 은(는) 아직 등록 안 된 발주처예요.\n\n새 발주처로 바로 등록하고 이어서 추가할까요?\n(발주서 양식은 일비 양식으로 시작 — ⚙️ 코드 관리 → 📇 발주처 양식에서 바꿀 수 있어요)`)) {
+    if (errEl) errEl.textContent = `'${vendor}' 은 등록된 발주처가 아니에요. 이름을 확인하거나, 등록하려면 다시 추가를 눌러 [확인]을 눌러주세요.`;
+    return false;
+  }
+  if (!addCustomVendor(vendor, vendor + ']', '일비')) return false;
+  try { if (typeof renderCustomVendorList === 'function') renderCustomVendorList(); } catch(_){}
+  try { if (typeof _populateManualOrderVendorList === 'function') _populateManualOrderVendorList(); } catch(_){}
+  if (typeof _poShowToast === 'function') _poShowToast(`✅ '${vendor}' 발주처를 새로 등록했어요`);
+  return true;
+}
 function addCustomVendor(name, prefixesStr, baseFormat){
   name = String(name||'').trim();
   if (!name) { alert('발주처 이름을 입력해 주세요.'); return false; }
@@ -4490,10 +4505,7 @@ function addManualOrder(){
   if (!item)   { errEl.textContent = '품목명을 입력해주세요.'; return; }
   if (!qtyRaw || !(parseInt(qtyRaw) >= 1)) { errEl.textContent = '수량을 입력해주세요.'; return; }
   if (!vendor) { errEl.textContent = '발주처를 입력해주세요.'; return; }
-  if (!VENDOR_PREFIXES[vendor] && !loadCustomVendors()[vendor]) {
-    errEl.textContent = `'${vendor}' 은 등록된 발주처가 아니에요. ⚙️ 코드 관리 → 발주처 양식에서 먼저 등록하거나, 발주처명을 정확히 입력해주세요.`;
-    return;
-  }
+  if (!_ensureVendorOrAsk(vendor, errEl)) return;
   if (!amtRaw || !(parseInt(amtRaw) > 0)) { errEl.textContent = '매출금액을 입력해주세요. (매입/순이익 계산에 필요해요)'; return; }
   if (!recvName || !recvPhone) { errEl.textContent = '받는사람 성명과 전화번호를 입력해주세요.'; return; }
   if (platType === 'b2b' && !b2bName) { errEl.textContent = 'B2B 거래처명을 입력해주세요.'; return; }
@@ -4577,10 +4589,7 @@ function addManualB2BEntry(){
 
   if (!b2bName) { errEl.textContent = '거래처명을 입력해주세요.'; return; }
   if (!vendor)  { errEl.textContent = '발주처를 입력해주세요.'; return; }
-  if (!VENDOR_PREFIXES[vendor] && !loadCustomVendors()[vendor]) {
-    errEl.textContent = `'${vendor}' 은 등록된 발주처가 아니에요. ⚙️ 코드 관리 → 발주처 양식에서 먼저 등록하거나, 발주처명을 정확히 입력해주세요.`;
-    return;
-  }
+  if (!_ensureVendorOrAsk(vendor, errEl)) return;
   if (!item)   { errEl.textContent = '품목명을 입력해주세요.'; return; }
   if (!priceRaw || salePrice <= 0) { errEl.textContent = '판매단가(개당)를 입력해주세요.'; return; }
 
@@ -4998,10 +5007,7 @@ function addManualSelfEntry(){
   const co      = document.querySelector('input[name="myCo"]:checked')?.value || '그로븐';
 
   if (!vendor)  { errEl.textContent = '발주처를 입력해주세요.'; return; }
-  if (!VENDOR_PREFIXES[vendor] && !loadCustomVendors()[vendor]) {
-    errEl.textContent = `'${vendor}' 은 등록된 발주처가 아니에요. ⚙️ 코드 관리 → 발주처 양식에서 먼저 등록하거나, 발주처명을 정확히 입력해주세요.`;
-    return;
-  }
+  if (!_ensureVendorOrAsk(vendor, errEl)) return;
   if (!item)   { errEl.textContent = '품목명을 입력해주세요.'; return; }
   if (!priceRaw || salePrice <= 0) { errEl.textContent = '판매단가(개당)를 입력해주세요.'; return; }
 
