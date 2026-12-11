@@ -4588,10 +4588,11 @@ function addManualB2BEntry(){
   const co      = document.querySelector('input[name="mbCo"]:checked')?.value || '그로븐';
 
   if (!b2bName) { errEl.textContent = '거래처명을 입력해주세요.'; return; }
-  if (!vendor)  { errEl.textContent = '발주처를 입력해주세요.'; return; }
-  if (!_ensureVendorOrAsk(vendor, errEl)) return;
   if (!item)   { errEl.textContent = '품목명을 입력해주세요.'; return; }
   if (!priceRaw || salePrice <= 0) { errEl.textContent = '판매단가(개당)를 입력해주세요.'; return; }
+  // 등록 안 된 공급처(공구 때 한 번씩 매입하는 곳 등)는 발주처로 등록하지 않고 "매출·매입 기록용"으로만 넣음 —
+  // 발주서·미매칭 목록엔 안 뜨고 매출 보고·매입/순이익에만 들어감(사장님 요청 12/11, 월명수산 박대 공구)
+  const salesOnly = !vendor || !(VENDOR_PREFIXES[vendor] || loadCustomVendors()[vendor]);
 
   const amt = salePrice * qty;  // 매출총액 = 판매단가(개당) × 수량 — 직접 계산 안 해도 되게 여기서 곱함
   const prefixes = VENDOR_PREFIXES[vendor] || (loadCustomVendors()[vendor]||{}).prefixes || [vendor+']'];
@@ -4600,7 +4601,8 @@ function addManualB2BEntry(){
   const alias = co === '그로븐' ? '로또상회' : '자꾸가게';
 
   const order = {
-    vendor_code, vendor_opt: '', vendor_key: null,
+    vendor_code: salesOnly ? '' : vendor_code, vendor_opt: '', vendor_key: null,
+    sales_only: salesOnly || undefined, sales_vendor: salesOnly ? (vendor || '기타') : undefined,
     alias, alias_raw: alias,
     shop_mall: 'B2B-' + b2bName,
     item_name: item, option_name: option,
@@ -9689,6 +9691,8 @@ function removeTimeVendorRule(i){
 function rematchAllOrders(){
   groupedOrders={};unmatchedList=[];
   for(const o of allOrders){
+    // 매출·매입 기록용 수기 B2B(등록 안 된 공급처) — 발주처 매칭·발주서·미매칭 목록에서 빼고, 공급처 이름만 붙여 둠
+    if (o.sales_only) { o.vendor_key = o.sales_vendor || '기타'; o.unmatched = false; o.code_qty = 1; if (o._qty0 == null) o._qty0 = o.qty; continue; }
     // 식자재코리아 주문은 판매자상품코드가 아니라 상품관리코드(dongil3 등) 체계라
     // 발주처 재감지도 전용 로직(_sikjaeVendorFromCode)을 다시 태워야 함 — 그냥 detectVendor를 쓰면
     // dongil3→우리뜰 같은 예외 규칙이 무시돼서, 주문 직접수정/코드 등록 후 재매칭될 때마다
@@ -17798,7 +17802,7 @@ function reconExportXlsx() {
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
       <div><label style="font-size:11px;color:var(--text3);font-weight:500;display:block;margin-bottom:4px">거래처명 (B2B)</label><input class="inp" id="mbName" placeholder="예: OO상사"></div>
-      <div><label style="font-size:11px;color:var(--text3);font-weight:500;display:block;margin-bottom:4px">발주처 (실제 매입한 공급처)</label><input class="inp" id="mbVendor" list="mbVendorList" placeholder="예: 일비"><datalist id="mbVendorList"></datalist></div>
+      <div><label style="font-size:11px;color:var(--text3);font-weight:500;display:block;margin-bottom:4px">공급처 (실제 매입한 곳 — 등록 안 된 이름도 OK)</label><input class="inp" id="mbVendor" list="mbVendorList" placeholder="예: 일비, 월명수산"><datalist id="mbVendorList"></datalist></div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
       <div><label style="font-size:11px;color:var(--text3);font-weight:500;display:block;margin-bottom:4px">품목명</label><input class="inp" id="mbItem" placeholder="예: 명절 선물세트"></div>
