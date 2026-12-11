@@ -20665,6 +20665,7 @@ function srAggregate(orders){
   const platMap={},prodMap={};let totalSales=0;
   // B2B(문자주문 등)로 등록된 주문 — 일반 플랫폼/제품 표에서 빼고 별도 집계 (디네트처럼 구분 표시)
   const b2bMap={};  // key = 거래처명 ('B2B-' 접두어 제거)
+  const mgB2b={count:0,sales:0,names:{}};  // 마그네슘 B2B 판매분
   const _b2bPurchaseDb = (typeof srLoadPurchaseDB === 'function') ? srLoadPurchaseDB() : {};
   let regCount=0, regSales=0;
   // 깐마늘 전용 상세: 플랫폼(쿠팡/스마트스토어 등) × 옵션 단위 집계
@@ -20681,6 +20682,10 @@ function srAggregate(orders){
       const bn = String(o.shop_mall).replace(/^B2B-/,'').trim() || '미지정';
       if(!b2bMap[bn])b2bMap[bn]={count:0,sales:0,purchase:0};
       b2bMap[bn].count++;b2bMap[bn].sales+=amt;
+      // 마그네슘 B2B(또또 등) — 매출 보고 '마그네슘 실판매' 표에서 판매자배송·로켓그로스와 따로 보여주려고 모아 둠
+      if (typeof _isMagnesiumText === 'function' && _isMagnesiumText(String(o.product||'') + ' ' + String(o.item_name||''))) {
+        mgB2b.count++; mgB2b.sales += amt; mgB2b.names[bn] = (mgB2b.names[bn]||0) + 1;
+      }
       // 순마진 표시용 매입가 — "✍️ 기타 B2B 거래처 수기 입력"의 "+ 추가" 버튼이 계산하는 것과
       // 동일한 방식(개당 매입단가 × 수량)으로 계산. 합배송/박스 단위 계산까지는 안 함(단순 근사)
       try {
@@ -20772,7 +20777,7 @@ function srAggregate(orders){
       }
     }
   } catch(e) { console.warn('B2B 순마진 계산 실패', e); }
-  return {totalSales,count:orders.filter(o=>!o.sr_exclude).length,platMap,prodMap,garlicMap,b2bMap,regCount,regSales};
+  return {totalSales,count:orders.filter(o=>!o.sr_exclude).length,platMap,prodMap,garlicMap,b2bMap,regCount,regSales,mgB2b};
 }
 function srBrandSection(title, color, agg, opts){
   if(agg.count===0) return '';
@@ -20857,7 +20862,7 @@ function srBrandSection(title, color, agg, opts){
     </table>
     ${srB2BDetailHtml(agg)}
     ${srGarlicDetailHtml(agg, color)}
-    ${srMagnesiumReviewEntrySection(title.includes('그로븐') ? '그로븐' : (title.includes('옐로우브릿지') ? '옐로우브릿지' : ''), agg.prodMap['마그네슘'])}
+    ${srMagnesiumReviewEntrySection(title.includes('그로븐') ? '그로븐' : (title.includes('옐로우브릿지') ? '옐로우브릿지' : ''), agg.prodMap['마그네슘'], agg)}
     ${(typeof srRgDetailSection === 'function') ? srRgDetailSection(agg) : ''}`;
 }
 // B2B(문자주문 등으로 등록된) 매출 — 일반 플랫폼 표와 분리해서 거래처별로 표시, 순마진(매출-매입)도 같이 보여줌
@@ -22788,46 +22793,47 @@ function srRgDetailSection(agg){
 // 매출 보고서(srBrandSection) 안에 끼워 넣을 섹션 — 사업자(co)별로 그 사업자의 입력분만 집계.
 // 실제 주문(allOrders)과는 완전히 별개 데이터라 총 매출액/플랫폼별 표에는 안 섞이고, 이
 // 카드로만 따로 보여줌 — 역마진(음수)이어도 다른 집계를 오염시키지 않도록 함
-function srMagnesiumReviewEntrySection(co, realInfo){
+function srMagnesiumReviewEntrySection(co, realInfo, agg){
   const entries = loadMagnesiumReviewEntries().filter(e => e.co === co);
   const real = realInfo || {count:0, sales:0};
-  if (!entries.length && !real.count) return '';
+  // 실판매를 어디서 나갔는지로 나눠 보여줌(사장님 요청 12/11): 판매자배송(우리가 발주해서 나감) · 로켓그로스(쿠팡 창고) · B2B(또또 등)
+  const rg = (agg && agg.rg) ? { count: Number(agg.rg.count)||0, sales: Number(agg.rg.sales)||0 } : { count:0, sales:0 };
+  const b2b = (agg && agg.mgB2b) ? { count: Number(agg.mgB2b.count)||0, sales: Number(agg.mgB2b.sales)||0, names: agg.mgB2b.names||{} } : { count:0, sales:0, names:{} };
+  const seller = { count: Math.max(0, real.count - rg.count), sales: real.sales - rg.sales };
+  if (!entries.length && !real.count && !b2b.count) return '';
   let totalQty = 0, totalAmt = 0;
   for (const e of entries) totalQty += e.qty, totalAmt += e.qty * e.unit;
-  const sumCount = real.count + totalQty;
-  const sumSales = real.sales + totalAmt;
+  const sumCount = seller.count + rg.count + b2b.count + totalQty;
+  const sumSales = seller.sales + rg.sales + b2b.sales + totalAmt;
   const sumColor = sumSales < 0 ? '#DC2626' : '#1E3A8A';
-  // 실제 판매(정상 주문)랑 리뷰/샘플(역마진 수기입력)을 한눈에 비교할 수 있게 요약 표 하나로 보여줌 —
-  // 날짜(세로 병합) | 구분 | 건수(별도 칸, 금액처럼 오른쪽 정렬) | 금액. 상세 날짜별 내역표는 이
-  // 요약표로 충분하다고 해서 뺌(사장님 요청)
   const reportDate = document.getElementById('srReportDate')?.value || _localISO();
   const dm = String(reportDate).match(/(\d{4})-(\d{2})-(\d{2})/);
   const dateLabel = dm ? `${parseInt(dm[2],10)}월 ${parseInt(dm[3],10)}일` : escHtml(reportDate);
-  const realAmtColor = real.sales < 0 ? '#DC2626' : '#111827';
-  const reviewAmtColor = totalAmt < 0 ? '#DC2626' : '#111827';
+  const b2bWho = Object.keys(b2b.names).map(n => (typeof _b2bDisplayName === 'function' ? _b2bDisplayName(n) : n)).join(', ');
+  const rows = [
+    { label: '판매자배송', sub: '쇼핑몰 주문 · 우리가 발주', c: seller.count, a: seller.sales, color: '#1E40AF', w: 400 },
+    { label: '로켓그로스', sub: '쿠팡 창고 출고', c: rg.count, a: rg.sales, color: '#6B21A8', w: 400 },
+    { label: 'B2B', sub: b2bWho || '또또 등 거래처', c: b2b.count, a: b2b.sales, color: '#047857', w: 400 },
+    { label: '리뷰', sub: '리뷰·샘플(손실)', c: totalQty, a: totalAmt, color: '#9A3412', w: 600 },
+  ];
+  const td = 'padding:7px 14px;border-bottom:1px solid #DBEAFE';
+  const body = rows.map((r, i) => `<tr>
+      ${i === 0 ? `<td rowspan="${rows.length}" style="${td};color:#1E40AF;vertical-align:middle">${escHtml(dateLabel)}</td>` : ''}
+      <td style="${td};color:${r.color};font-weight:600">${r.label}<div style="font-size:10px;font-weight:400;color:#6B7280">${escHtml(r.sub)}</div></td>
+      <td style="${td};text-align:right;color:${r.color}">${r.c.toLocaleString()}</td>
+      <td style="${td};text-align:right;color:${r.a < 0 ? '#DC2626' : (r.c ? '#111827' : '#9CA3AF')};font-weight:700">${r.a.toLocaleString()}</td>
+    </tr>`).join('');
   return `
-    <div style="background:#EFF6FF;color:#1E40AF;padding:8px 14px;margin-top:10px;font-weight:700;font-size:12px;border-radius:4px 4px 0 0;border-left:3px solid #3B82F6">💊 마그네슘 실판매 / 리뷰·샘플 분리</div>
+    <div style="background:#EFF6FF;color:#1E40AF;padding:8px 14px;margin-top:10px;font-weight:700;font-size:12px;border-radius:4px 4px 0 0;border-left:3px solid #3B82F6">💊 마그네슘 실판매 (판매자배송 · 로켓그로스 · B2B) / 리뷰·샘플</div>
     <table style="width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;background:#F7FAFF">
-      <colgroup><col style="width:24%"><col style="width:28%"><col style="width:20%"><col style="width:28%"></colgroup>
+      <colgroup><col style="width:22%"><col style="width:34%"><col style="width:16%"><col style="width:28%"></colgroup>
       <thead><tr style="background:#EFF6FF">
         <th style="padding:8px 14px;text-align:left;color:#1E40AF;font-weight:700">날짜</th>
         <th style="padding:8px 14px;text-align:left;color:#1E40AF;font-weight:700">구분</th>
         <th style="padding:8px 14px;text-align:right;color:#1E40AF;font-weight:700">건수</th>
         <th style="padding:8px 14px;text-align:right;color:#1E40AF;font-weight:700">금액</th>
       </tr></thead>
-      <tbody>
-        <tr>
-          <td rowspan="2" style="padding:8px 14px;border-bottom:1px solid #DBEAFE;color:#1E40AF;vertical-align:middle">${escHtml(dateLabel)}</td>
-          <td style="padding:8px 14px;border-bottom:1px solid #DBEAFE;color:#1E40AF">실제매출</td>
-          <td style="padding:8px 14px;text-align:right;border-bottom:1px solid #DBEAFE;color:#1E40AF">${real.count.toLocaleString()}</td>
-          <td style="padding:8px 14px;text-align:right;border-bottom:1px solid #DBEAFE;color:${realAmtColor};font-weight:700">${real.sales.toLocaleString()}</td>
-        </tr>
-        <tr>
-          <td style="padding:8px 14px;border-bottom:1px solid #DBEAFE;color:#9A3412;font-weight:600">리뷰</td>
-          <td style="padding:8px 14px;text-align:right;border-bottom:1px solid #DBEAFE;color:#9A3412;font-weight:600">${totalQty.toLocaleString()}</td>
-          <td style="padding:8px 14px;text-align:right;border-bottom:1px solid #DBEAFE;color:${reviewAmtColor};font-weight:700">${totalAmt.toLocaleString()}</td>
-        </tr>
-      </tbody>
+      <tbody>${body}</tbody>
       <tfoot><tr style="background:#DBEAFE;font-weight:700">
         <td colspan="2" style="padding:8px 14px;color:#1E40AF">총합계</td>
         <td style="padding:8px 14px;text-align:right;color:#1E40AF">${sumCount.toLocaleString()}</td>
