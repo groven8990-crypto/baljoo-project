@@ -7524,7 +7524,7 @@ async function autoPoPrepare(vendor, slotTime, extraWarn){
   const warnings = [];
   if (noTime.length) warnings.push(`주문일시를 못 읽은 주문 ${noTime.length}건 — 마감 확인 없이 포함했어요`);
   if (extraWarn) warnings.push(...extraWarn);
-  if (_autoPo.fileAgeMin > 40) warnings.push(`샵마인 파일이 ${_autoPo.fileAgeMin}분 전 것이에요(샵마인 알리미가 멈췄는지 확인)`);
+  if (_autoPo.fileAgeMin > 40) warnings.push(`샵마인 파일이 ${_autoPo.fileAgeMin}분 전 것이에요(샵마인 자동수집이 멈췄는지 확인)`);
   const un = Array.isArray(unmatchedList) ? unmatchedList.length : 0;
   if (un) warnings.push(`발주처를 못 찾은 주문 ${un}건 — 이 발주처 주문일 수 있어요(앱에서 확인)`);
   if (Array.isArray(_autoPo.missing)) {
@@ -7662,7 +7662,7 @@ async function autoPoTick(){
       if (got || waited > 6*60000) {
         localStorage.removeItem('yb_auto_po_collect');
         due.length = 0;
-        (col.due || []).forEach(d => due.push(Object.assign({}, d, { warn: (d.warn||[]).concat(got ? [] : [col.err ? `샵마인 수집 요청 실패(${col.err}) — 지금 있는 파일 기준` : '샵마인 새로 수집이 안 됐어요(샵마인 PC 알리미 확인) — 지금 있는 파일 기준']) })));
+        (col.due || []).forEach(d => due.push(Object.assign({}, d, { warn: (d.warn||[]).concat(got ? [] : [col.err ? `샵마인 수집 요청 실패(${col.err}) — 지금 있는 파일 기준` : '샵마인 새로 수집이 안 됐어요(샵마인 PC의 [샵마인 자동수집 실행] 창이 켜져 있는지 확인) — 지금 있는 파일 기준']) })));
         // 같은 회차 중복 방지: collecting 표시 지우기
         const s4 = autoPoLoadSlots(); due.forEach(d => { delete s4[`${today}|${d.v}|${d.t}`]; }); autoPoSaveSlots(s4);
       }
@@ -7736,6 +7736,13 @@ function autoPoConnectGmail(){
   });
   client.requestCode();
 }
+// 샵마인 자동수집(PC 프로그램) 설정 1번에 붙여넣을 연동 키 복사
+async function autoPoCopyKey(){
+  const k = (typeof _mobileSyncKey === 'function') ? _mobileSyncKey() : '';
+  if (!k) return;
+  try { await navigator.clipboard.writeText(k); _poShowToast('📋 연동 키를 복사했어요 — 샵마인 자동수집 설정 1번에 붙여넣기(마우스 오른쪽 클릭)'); }
+  catch(_) { prompt('아래 키를 복사하세요(Ctrl+C)', k); }
+}
 function renderAutoPoStatus(){
   const el = document.getElementById('autoPoToday');
   if (!el) return;
@@ -7775,12 +7782,12 @@ async function renderAutoPoArea(){
       · 샵마인을 켜 둔 PC에서 이 앱을 켜 두셔야 돌아가요(카톡·사이트 발주처는 지금처럼 직접)
     </div>
     <div style="display:grid;gap:10px;margin-bottom:14px">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="width:150px;font-size:13px">① 연동 키</b>${syncOk ? '<span style="color:#047857;font-size:12px">✅ 있음</span>' : '<span style="color:#B91C1C;font-size:12px">❌ 없음 — 매출 보고 탭의 📱 모바일 앱 연동 키를 먼저 넣어 주세요</span>'}</div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="width:150px;font-size:13px">① 연동 키</b>${syncOk ? '<span style="color:#047857;font-size:12px">✅ 있음</span> <button class="btn btn-sm" onclick="autoPoCopyKey()" title="샵마인 자동수집 프로그램 설정 때 붙여넣을 키">키 복사</button>' : '<span style="color:#B91C1C;font-size:12px">❌ 없음 — 매출 보고 탭의 📱 모바일 앱 연동 키를 먼저 넣어 주세요</span>'}</div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="width:150px;font-size:13px">② Gmail 서버 연결</b>${gm && gm.connected ? '<span style="color:#047857;font-size:12px">✅ 연결됨</span>' : `<span style="color:#B45309;font-size:12px">${gm ? (gm.has_secret ? '비밀번호 저장됨 — 연결 버튼을 눌러 주세요' : '아직 안 됨') : '확인 불가'}</span>`}
         ${gm && gm.connected ? '' : `<input class="inp" id="autoPoSecret" type="password" placeholder="OAuth 클라이언트 보안 비밀번호" style="width:220px;font-size:12px"><button class="btn btn-sm" onclick="autoPoSaveSecret()">비밀번호 저장</button>`}
         <button class="btn btn-sm" onclick="autoPoConnectGmail()">${gm && gm.connected ? '다시 연결' : 'Gmail 서버 연결'}</button>
         ${isElectron && !(gm && gm.connected) ? '<span style="font-size:11px;color:var(--text3)">(연결은 크롬 웹 버전에서 한 번만)</span>' : ''}</div>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="width:150px;font-size:13px">③ 샵마인 엑셀 폴더</b><span style="font-size:12px">${dirName ? '📁 ' + escHtml(dirName) : '<span style="color:#B45309">선택 안 됨</span>'}</span><button class="btn btn-sm" onclick="autoPoPickFolder()">폴더 선택</button><span style="font-size:11px;color:var(--text3)">(샵마인 알리미가 엑셀을 저장하는 폴더 · 이 PC에서)</span></div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="width:150px;font-size:13px">③ 샵마인 엑셀 폴더</b><span style="font-size:12px">${dirName ? '📁 ' + escHtml(dirName) : '<span style="color:#B45309">선택 안 됨</span>'}</span><button class="btn btn-sm" onclick="autoPoPickFolder()">폴더 선택</button><span style="font-size:11px;color:var(--text3)">(샵마인이 엑셀을 저장하는 폴더 — 샵마인 자동수집 설정 2번과 같은 폴더 · 이 PC에서)</span></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="width:150px;font-size:13px">④ 이 PC에서 실행</b>
         <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" ${runner ? 'checked' : ''} onchange="autoPoSetRunner(this.checked)"> 이 PC가 자동 발주를 돌려요</label>
         <span style="font-size:11px;color:var(--text3)">(샵마인 PC 한 대에서만 켜 주세요)</span></div>
