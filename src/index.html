@@ -7430,8 +7430,8 @@ async function _autoPoDir(interactive){
     return perm === 'granted' ? h : null;
   } catch(_) { return null; }
 }
-// 폴더에서 가장 최근 샵마인 엑셀 → 앱에 불러오기(발주서 생성 탭에 파일 올린 것과 같음)
-async function autoPoLoadLatestFile(){
+// 폴더에서 가장 최근 샵마인 엑셀 찾기
+async function _autoPoNewestFile(){
   const dir = await _autoPoDir(false);
   if (!dir) throw new Error('샵마인 엑셀 폴더 접근 권한이 없어요(🤖 자동 발주 설정에서 폴더를 다시 선택해 주세요)');
   let best = null;
@@ -7442,11 +7442,40 @@ async function autoPoLoadLatestFile(){
     if (!best || f.lastModified > best.lastModified) best = f;
   }
   if (!best) throw new Error('폴더에 샵마인 엑셀이 없어요');
+  return best;
+}
+// 가장 최근 샵마인 엑셀 → 앱에 불러오기(발주서 생성 탭에 파일 올린 것과 같음)
+async function autoPoLoadLatestFile(){
+  const best = await _autoPoNewestFile();
+  _autoPo.fileTime = best.lastModified;
   _autoPo.fileAgeMin = Math.round((Date.now() - best.lastModified) / 60000);
   await new Promise(res => handleFile(best, res));
   _autoPo.loadedAt = Date.now(); _autoPo.fileName = best.name;
   _autoPoLog(`샵마인 파일 불러옴: ${best.name} (${_autoPo.fileAgeMin}분 전 파일, 주문 ${Array.isArray(allOrders)?allOrders.length:0}건)`);
   return best;
+}
+// 누락 점검(락): 서버가 쿠팡·네이버에서 직접 받은 최근 주문 중, 지금 샵마인 파일에도 없고 발주 이력에도 없는 주문
+// (샵마인이 아직 못 긁어 온 주문) → 발주처를 상품명으로 추정해 승인 요청에 경고로 붙임
+async function _autoPoMissingApiOrders(){
+  const r = await fetch(_SB_URL + '/rest/v1/rpc/api_orders_recent', { method:'POST', headers: Object.assign({'Content-Type':'application/json'}, _sbH()), body: JSON.stringify({ hours: 72 }) });
+  if (!r.ok) throw new Error('서버 주문 확인 실패 ' + r.status);
+  const rows = (await r.json()) || [];
+  const inFile = new Set((Array.isArray(allOrders) ? allOrders : []).map(o => String(o.order_no||'').trim()));
+  const sent = new Set();
+  const cut = new Date(Date.now() - 21*86400e3).toISOString().slice(0,10);
+  for (const h of (typeof loadDlHistory === 'function' ? loadDlHistory() : [])) if (h && String(h.date||'') >= cut) for (const o of (h.orders||[])) sent.add(String(o.order_no||'').trim());
+  // 샵마인이 긁어 올 시간(10분)은 줌 — 파일 만든 시각 10분 전까지 결제된 주문만 따짐
+  const limit = (_autoPo.fileTime || Date.now()) - 10*60000;
+  const seen = new Set(), out = [];
+  for (const x of rows) {
+    const ids = [String(x.order_id||''), String(x.item_id||'')].filter(Boolean);
+    if (ids.some(id => inFile.has(id) || sent.has(id))) continue;
+    if (!(Date.parse(x.paid_at) < limit)) continue;
+    if (seen.has(x.order_id)) continue; seen.add(x.order_id);
+    let v = null; try { v = detectVendor('', String(x.product_name||'').toLowerCase(), String(x.option_name||'').toLowerCase()); } catch(_){}
+    out.push({ vendor: v || null, name: [x.product_name, x.option_name].filter(Boolean).join(' ').slice(0, 30), plat: x.platform === 'naver' ? '네이버' : '쿠팡', paid: x.paid_at });
+  }
+  return out;
 }
 // 이미 발주한 주문 키 — 발주서 다운로드 이력(최근 21일, 같은 발주처) + 승인 대기 중인 키
 function _autoPoDoneKeys(vendor){
@@ -7481,6 +7510,12 @@ async function autoPoPrepare(vendor, slotTime, extraWarn){
   if (_autoPo.fileAgeMin > 40) warnings.push(`샵마인 파일이 ${_autoPo.fileAgeMin}분 전 것이에요(샵마인 알리미가 멈췄는지 확인)`);
   const un = Array.isArray(unmatchedList) ? unmatchedList.length : 0;
   if (un) warnings.push(`발주처를 못 찾은 주문 ${un}건 — 이 발주처 주문일 수 있어요(앱에서 확인)`);
+  if (Array.isArray(_autoPo.missing)) {
+    const mine = _autoPo.missing.filter(m => m.vendor === vendor);
+    const unknown = _autoPo.missing.filter(m => !m.vendor);
+    if (mine.length) warnings.push(`🚨 샵마인에 아직 안 들어온 ${vendor} 주문 ${mine.length}건(${mine.slice(0,2).map(m => m.plat + ' ' + m.name).join(', ')}) — 보내기 전에 샵마인 수집 확인`);
+    if (unknown.length) warnings.push(`샵마인에 아직 안 들어온 주문 ${unknown.length}건(발주처 모름) — 이 발주처 것일 수 있어요`);
+  } else if (_autoPo.missingErr) warnings.push('누락 점검을 못 했어요(' + _autoPo.missingErr + ')');
   // 발주서 자동 검토(발송 확인 팝업과 같은 기준)
   const byGk = {};
   for (const x of fresh) (byGk[x.gk] = byGk[x.gk] || []).push(x.o);
@@ -7503,6 +7538,8 @@ async function autoPoPrepare(vendor, slotTime, extraWarn){
     warnings: warnings.slice(0, 8),
     brands: [...new Set(Object.keys(byGk).map(gk => _brandLabel(gk.split('|')[1])).filter(Boolean))],
     file: _autoPo.fileName,
+    // 기준(락): 이 시각까지 샵마인이 수집한 주문만 이번 발주에 — 이후 들어온 주문은 다음 회차로
+    cutoff: _autoPo.fileTime ? new Date(_autoPo.fileTime).toLocaleString('ko-KR', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' }) : '',
   };
   const keys = fresh.map(x => _poOrderKey(x.o));
   try {
@@ -7524,7 +7561,8 @@ async function autoPoSend(k, slot){
   try {
     const want = new Set(slot.keys || []);
     const have = () => new Set(_autoPoVendorOrders(vendor).map(x => _poOrderKey(x.o)));
-    if (![...want].every(x => have().has(x))) await autoPoLoadLatestFile();
+    // 보내기 직전 최신 샵마인 파일로 다시 확인 — 승인 사이에 취소된 주문은 빠짐(새로 들어온 주문은 안 넣음: 다음 회차)
+    try { await autoPoLoadLatestFile(); } catch(e) { if (![...want].every(x => have().has(x))) throw e; }
     // 승인 사이에 사람이 따로 발주한 건은 빼고, 샵마인에서 사라진(취소 등) 건도 빠짐
     const dl = new Set();
     const cut = new Date(Date.now() - 21*86400e3).toISOString().slice(0,10);
@@ -7578,7 +7616,38 @@ async function autoPoTick(){
       due.push({ v, t: last, warn: late > 30 ? [`예정(${last})보다 ${late}분 늦게 준비됐어요(앱이 꺼져 있었음)`] : [] });
     }
     autoPoSaveSlots(slots);
+    // 락: 발주 시각엔 먼저 샵마인 "지금 수집"을 요청하고, 그 뒤에 새로 저장된 엑셀로 준비(최대 6분 기다림)
+    let col = null; try { col = JSON.parse(localStorage.getItem('yb_auto_po_collect')||'null'); } catch(_){}
+    if (due.length && !col) {
+      try { await _autoPoApi('collect_request', { by: '자동 발주' }); col = { at: Date.now(), due }; }
+      catch(e) { col = { at: Date.now() - 7*60000, due, err: e.message }; }   // 요청 실패 → 바로 지금 파일로
+      localStorage.setItem('yb_auto_po_collect', JSON.stringify(col));
+      const s3 = autoPoLoadSlots(); due.forEach(d => { s3[`${today}|${d.v}|${d.t}`] = { status: 'collecting', at: Date.now() }; }); autoPoSaveSlots(s3);
+      _autoPoLog(`발주 시각 — 샵마인 수집 요청(${due.map(d=>d.v).join(', ')})`);
+      due.length = 0;
+    }
+    if (col) {
+      let fresh = null; try { fresh = await _autoPoNewestFile(); } catch(_){}
+      const waited = Date.now() - col.at;
+      const got = fresh && fresh.lastModified >= col.at - 5000;
+      if (!(got || waited > 6*60000) && due.length) {
+        // 수집 기다리는 사이 다른 발주처 회차가 돌아오면 같은 수집 결과로 같이 준비
+        const have = new Set((col.due||[]).map(d => d.v + '|' + d.t));
+        due.forEach(d => { if (!have.has(d.v + '|' + d.t)) col.due.push(d); });
+        localStorage.setItem('yb_auto_po_collect', JSON.stringify(col));
+        const s5 = autoPoLoadSlots(); due.forEach(d => { s5[`${today}|${d.v}|${d.t}`] = { status: 'collecting', at: Date.now() }; }); autoPoSaveSlots(s5);
+        due.length = 0;
+      }
+      if (got || waited > 6*60000) {
+        localStorage.removeItem('yb_auto_po_collect');
+        due.length = 0;
+        (col.due || []).forEach(d => due.push(Object.assign({}, d, { warn: (d.warn||[]).concat(got ? [] : [col.err ? `샵마인 수집 요청 실패(${col.err}) — 지금 있는 파일 기준` : '샵마인 새로 수집이 안 됐어요(샵마인 PC 알리미 확인) — 지금 있는 파일 기준']) })));
+        // 같은 회차 중복 방지: collecting 표시 지우기
+        const s4 = autoPoLoadSlots(); due.forEach(d => { delete s4[`${today}|${d.v}|${d.t}`]; }); autoPoSaveSlots(s4);
+      }
+    }
     if (due.length) {
+      _autoPo.missing = null; _autoPo.missingErr = '';
       try { await autoPoLoadLatestFile(); }
       catch(e) {
         _autoPoLog('파일 불러오기 실패 — ' + e.message);
@@ -7588,6 +7657,7 @@ async function autoPoTick(){
         try { await _autoPoApi('notify', { title: '⚠️ 자동 발주 준비 실패', body: `${due.map(d=>d.v).join(', ')} — ${e.message}`, tag: 'po-file' }); } catch(_){}
         due.length = 0;
       }
+      if (due.length) { try { _autoPo.missing = await _autoPoMissingApiOrders(); } catch(e) { _autoPo.missingErr = e.message; } }
       for (const d of due) await autoPoPrepare(d.v, d.t, d.warn);
     }
     await autoPoPoll();
@@ -7649,7 +7719,7 @@ function renderAutoPoStatus(){
   const el = document.getElementById('autoPoToday');
   if (!el) return;
   const today = _localISO(), slots = autoPoLoadSlots();
-  const LBL = { pending:['폰 승인 대기','#B45309'], approved:['보내는 중','#2563EB'], sending:['보내는 중','#2563EB'], sent:['보냄','#047857'], failed:['실패','#B91C1C'], held:['보류','#6B7280'], none:['새 주문 없음','#6B7280'], merged:['다음 회차로 합침','#6B7280'], error:['준비 실패','#B91C1C'] };
+  const LBL = { collecting:['샵마인 수집 중','#2563EB'], pending:['폰 승인 대기','#B45309'], approved:['보내는 중','#2563EB'], sending:['보내는 중','#2563EB'], sent:['보냄','#047857'], failed:['실패','#B91C1C'], held:['보류','#6B7280'], none:['새 주문 없음','#6B7280'], merged:['다음 회차로 합침','#6B7280'], error:['준비 실패','#B91C1C'] };
   const rows = Object.entries(slots).filter(([k]) => k.startsWith(today + '|')).sort((a,b) => a[0].localeCompare(b[0]));
   el.innerHTML = rows.length ? rows.map(([k, s]) => {
     const [, v, t] = k.split('|'); const [l, c] = LBL[s.status] || [s.status, '#6B7280'];

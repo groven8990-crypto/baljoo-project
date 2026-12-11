@@ -31,6 +31,8 @@ CONFIG_FILE = BASE_DIR / "config.json"
 SENT_LOG = BASE_DIR / "sent_log.json"
 
 FUNCTION_URL = "https://byanyksnvrqfrkeylvll.supabase.co/functions/v1/shopmine-sync"
+PO_URL = "https://byanyksnvrqfrkeylvll.supabase.co/functions/v1/po-auto"   # 자동 발주의 "지금 수집" 요청 확인
+UPDATE_EVERY = 3 * 3600   # 켜 둔 채로도 3시간마다 새 버전 확인
 EXTS = (".xls", ".xlsx")
 FILE_MAX_AGE = 1800   # 이 시간(초) 이내에 저장된 파일만 올림 (기본 30분)
 POLL_SEC = 20         # 폴더 확인 주기
@@ -92,6 +94,18 @@ def upload(path: Path, key: str):
         raise RuntimeError(f"서버 오류 {e.code}: {body[:200]}")
 
 
+def po_call(key, action, extra=None):
+    """자동 발주 서버와 주고받기(실패하면 None) — 발주 시각에 발주 앱이 '지금 수집'을 요청하면 여기서 확인"""
+    body = json.dumps({"action": action, **(extra or {})}).encode("utf-8")
+    req = urllib.request.Request(PO_URL, data=body, method="POST",
+                                 headers={"x-sync-key": key, "content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
 def report(path: Path, res: dict):
     if res.get("first_run"):
         log(f"✅ {path.name}: 처음 연결 — 주문 {res['rows']}건 저장 (기존 주문이라 알림은 보내지 않음)")
@@ -148,7 +162,7 @@ def gui():
     return pyautogui, win32con, win32gui
 
 
-APP_VERSION = "2026-10-24f"
+APP_VERSION = "2026-12-11a"
 
 
 def proc_name(hwnd):
@@ -230,7 +244,7 @@ def run_steps(cfg):
     if not origin:
         log("⚠ 샵마인 창을 못 찾았습니다 — 샵마인이 켜져 있는지 확인하세요")
         report_windows()
-        return
+        return False
     log("🖱 샵마인 자동 수집 중 — 마우스를 잠시 건드리지 마세요")
     for s in cfg["steps"]:
         if "key" in s:
@@ -240,6 +254,7 @@ def run_steps(cfg):
         elif "click" in s:  # 예전 설정(화면 절대 좌표)
             pyautogui.click(*s["click"])
         time.sleep(s.get("wait", 3))
+    return True
 
 
 def setup():
@@ -360,13 +375,26 @@ def watch():
         log("   자동 클릭 없음 — 샵마인에서 엑셀을 저장할 때마다 알림이 갑니다")
     log("   (종료: Ctrl+C / 긴급중단: 마우스를 화면 왼쪽 위 모서리로)")
     next_run = 0.0
+    next_update = time.time() + UPDATE_EVERY
+    handled_req = None
     while True:
         try:
             h = datetime.now().hour
-            if cfg["steps"] and time.time() >= next_run and cfg["hours"][0] <= h < cfg["hours"][1]:
+            # 자동 발주가 발주 시각에 "지금 수집"을 요청했으면 정기 간격과 상관없이 바로 수집(빠진 주문 없이 발주하려고)
+            req = po_call(cfg["sync_key"], "collect_poll") if cfg["steps"] else None
+            if req and req.get("pending") and req.get("requested_at") != handled_req:
+                handled_req = req.get("requested_at")
+                log("📥 자동 발주 요청 — 샵마인 바로 수집")
+                ok = run_steps(cfg)
+                next_run = time.time() + cfg["interval_min"] * 60
+                po_call(cfg["sync_key"], "collect_done", {"result": "ok" if ok else "샵마인 창 없음"})
+            elif cfg["steps"] and time.time() >= next_run and cfg["hours"][0] <= h < cfg["hours"][1]:
                 run_steps(cfg)
                 next_run = time.time() + cfg["interval_min"] * 60
             scan_and_upload(cfg, sent)
+            if time.time() >= next_update:
+                next_update = time.time() + UPDATE_EVERY
+                self_update()
         except KeyboardInterrupt:
             log("종료")
             return

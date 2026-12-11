@@ -8,6 +8,7 @@
 //   { action: "status", ids }                                    → [{ id, status, message }]
 //   { action: "result", id, ok, message }                        → 발송 결과 기록 + 폰 알림
 //   { action: "notify", title, body }                            → 폰 알림(경고 등)
+//   { action: "collect_request" | "collect_poll" | "collect_done" } → 샵마인 "지금 수집" 요청(발주 앱) · 확인/완료(샵마인 알리미)
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { pushToMembers } from "../_shared/push.ts";
 import { secret, syncKey } from "../_shared/types.ts";
@@ -127,6 +128,27 @@ Deno.serve(async (req) => {
           tag: `po-${id}`,
         }).catch(() => 0);
       }
+      return json({ ok: true });
+    }
+
+    // 샵마인 "지금 수집" — 발주 앱이 발주 시각에 요청하면, 샵마인 PC의 알리미 프로그램이 20초 안에 [수집하기]→[엑셀파일생성]을 누름
+    if (b.action === "collect_request") {
+      const value = { requested_at: new Date().toISOString(), done_at: null, by: str(b.by, 40) ?? "발주 앱" };
+      const { error } = await db.from("kv_store").upsert({ key: "shopmine_collect", value }, { onConflict: "key" });
+      if (error) throw error;
+      return json(value);
+    }
+    if (b.action === "collect_poll") {
+      const { data } = await db.from("kv_store").select("value").eq("key", "shopmine_collect").maybeSingle();
+      const v = data?.value as { requested_at?: string; done_at?: string | null } | undefined;
+      // 10분 지난 요청은 무시(그 사이 정기 수집이 돌았을 것)
+      const pending = !!(v?.requested_at && !v.done_at && Date.now() - Date.parse(v.requested_at) < 10 * 60_000);
+      return json({ pending, requested_at: v?.requested_at ?? null, done_at: v?.done_at ?? null });
+    }
+    if (b.action === "collect_done") {
+      const { data } = await db.from("kv_store").select("value").eq("key", "shopmine_collect").maybeSingle();
+      const value = { ...((data?.value as Record<string, unknown>) ?? {}), done_at: new Date().toISOString(), result: str(b.result, 200) };
+      await db.from("kv_store").upsert({ key: "shopmine_collect", value }, { onConflict: "key" });
       return json({ ok: true });
     }
 
