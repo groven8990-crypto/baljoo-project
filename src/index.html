@@ -440,6 +440,7 @@
     <button class="sub-tab-btn" id="stab-optmap" onclick="switchSubTab('optmap')">🔀 옵션 변환 규칙</button>
     <button class="sub-tab-btn" id="stab-vendortpl" onclick="switchSubTab('vendortpl');renderCustomVendorList();renderCustomFormatList()">📇 발주처 양식</button>
     <button class="sub-tab-btn" id="stab-gmail" onclick="switchSubTab('gmail');renderGmailSettingsArea()">📧 Gmail 자동발송</button>
+    <button class="sub-tab-btn" id="stab-autopo" onclick="switchSubTab('autopo');renderAutoPoArea()">🤖 자동 발주</button>
   </div>
 
   <!-- 서브탭: 코드 등록 ─────────────────────────────── -->
@@ -758,6 +759,10 @@
   <!-- 서브탭: Gmail 자동발송 ─────────────────────────────── -->
   <div class="sub-content" id="subtab-gmail">
     <div id="gmailSettingsArea"></div>
+  </div>
+  <!-- 서브탭: 자동 발주 ─────────────────────────────── -->
+  <div class="sub-content" id="subtab-autopo">
+    <div id="autoPoArea"></div>
   </div>
 
 </div>
@@ -3328,6 +3333,11 @@ document.addEventListener('DOMContentLoaded',()=>{
   _sbLoadKV('sales_amt_override').then(remote=>{
     if(Array.isArray(remote)) localStorage.setItem(LS_SALES_OVERRIDE, JSON.stringify(remote));
   }).catch(()=>{});
+  _sbLoadKV('auto_po_schedule').then(remote=>{
+    if(remote && typeof remote==='object' && !Array.isArray(remote)) localStorage.setItem('yb_auto_po_schedule', JSON.stringify(remote));
+  }).catch(()=>{});
+  // 🤖 자동 발주: 이 PC가 실행 PC로 켜져 있으면 1분마다 확인 시작
+  setTimeout(() => { try { if (typeof autoPoStart === 'function') autoPoStart(); } catch(e) { console.warn('자동 발주 시작 실패', e); } }, 6000);
   _sbLoadKV('rg_report_cutoffs').then(remote=>{
     if(!remote || typeof remote!=='object' || Array.isArray(remote)) return;
     let local={}; try{ local=JSON.parse(localStorage.getItem('yb_rg_cutoffs')||'{}')||{}; }catch(_){}
@@ -7240,15 +7250,19 @@ async function fetchB2bAttachmentsFor(vendorName, token){
 
 async function autoSendVendor(vendorName, opts){
   opts = opts || {};
-  if (!gmailGetClientId()) {
+  // opts.auto: 🤖 자동 발주(사람 없이) — 알림창·입력창 대신 오류를 던지고, 결과를 돌려줌
+  // opts.onlyKeys: 이 주문 키(_poOrderKey)만 발주서에 넣음(폰에서 승인한 주문만)
+  const _fail = (msg) => { if (opts.auto) throw new Error(msg); alert(msg); };
+  if (!opts.auto && !gmailGetClientId()) {
     alert('먼저 Gmail OAuth Client ID 를 등록해 주세요.\n(⚙️ 코드 관리 → 📧 Gmail 자동발송)');
     return;
   }
   // 같은 발주처의 모든 alias gk 모음
   const gks = Object.keys(groupedOrders||{}).filter(gk => gk.split('|')[0] === vendorName);
-  if (!gks.length) { alert('해당 발주처 주문이 없어요.'); return; }
+  if (!gks.length) { _fail('해당 발주처 주문이 없어요.'); return; }
   const emails = loadVendorEmails();
   const to = emails[vendorName];
+  if (!to && opts.auto) throw new Error(`${vendorName} 이메일 주소가 등록돼 있지 않아요`);
   if (!to) {
     const newEmail = prompt(`${vendorName} 의 이메일 주소를 입력해주세요.\n(자동 저장됨)`, '');
     if (!newEmail || !/.+@.+\..+/.test(newEmail.trim())) return;
@@ -7260,18 +7274,25 @@ async function autoSendVendor(vendorName, opts){
   const vendorTpl = (!opts.resend) ? (loadVendorMailTpl()[vendorName]) : null;
   const tpl = vendorTpl || (opts.resend ? gmailGetResendTemplate() : gmailGetTemplate());
   const today = _localISO();
-  try { await gmailRequestToken(); } catch(e) { alert('Gmail 인증 실패: '+e.message); return; }
+  try { await gmailRequestToken(); } catch(e) { _fail('Gmail 인증 실패: '+e.message); return; }
   // 워크북 모두 생성 + 폴더 백업
   const built = [];
   for (const gk of gks) {
+    const _orig = groupedOrders[gk];
     try {
+      if (opts.onlyKeys) {
+        const only = (_orig||[]).filter(o => opts.onlyKeys.has(_poOrderKey(o)));
+        if (!only.length) continue;
+        groupedOrders[gk] = only;
+      }
       const b = await buildVendorWorkbook(gk);
       built.push({gk, ...b});
       try { await _poWriteWorkbook(b.wb, b.fname, b.alias, {base64: b.b64}); } catch(_){}
       try { logDownload(b.vendor, b.alias, b.orders, b.fname); } catch(_){}
     } catch(e) { console.warn('워크북 실패', gk, e); }
+    finally { if (opts.onlyKeys) groupedOrders[gk] = _orig; }
   }
-  if (!built.length) { alert('발주서 생성에 실패했어요.'); return; }
+  if (!built.length) { _fail('발주서 생성에 실패했어요.'); return; }
   const brands = [...new Set(built.map(b => _vendorFixedStore(vendorName, b.alias) || _brandLabel(b.alias)).filter(Boolean))];
   const primaryBrand = brands.includes('그로븐') ? '그로븐' : (brands[0] || '');
   let subject = _applyTpl(tpl.subject, vendorName, today, primaryBrand, brands);
@@ -7319,11 +7340,373 @@ async function autoSendVendor(vendorName, opts){
     for (const b of built) logSent({vendor:b.vendor, alias:b.alias, to: emails[vendorName], fname:b.fname, status:'sent', merged: built.length>1});
     _poShowToast(`✅ ${vendorName} 발송 완료 (첨부 ${attachments.length}개${_b2bAttachNote})`);
     if (typeof renderStep3 === 'function') renderStep3();
+    return { ok: true, attachments: attachments.length };
   } catch(e) {
     for (const b of built) logSent({vendor:b.vendor, alias:b.alias, to: emails[vendorName], fname:b.fname, status:'failed', error:e.message});
-    alert('발송 실패: '+e.message);
+    _fail('발송 실패: '+e.message);
   }
 }
+// ══════════════════════════════════════════════════════════
+// 🤖 자동 발주 (이메일 발주처) — 샵마인 PC의 이 앱이 정해진 시각에 최신 샵마인 엑셀을 읽어
+// 발주처별 발주서를 준비 → 담당자 폰으로 승인 요청 → [보내기]를 누르면 Gmail로 발송.
+// · 이미 발주한 주문은 발주서 다운로드 이력(PC 간 공유)으로 걸러서 두 번 안 보냄
+// · 매칭 안 된 주문·발주서 검토 오류·오래된 샵마인 파일은 경고로 같이 알림(판단은 사람이)
+// · Gmail 발송 권한은 서버(po-auto)에 한 번 연결해 두고 필요할 때 1시간짜리 토큰을 받아 씀
+//   (데스크톱 앱은 구글 로그인 팝업이 안 떠서 브라우저 토큰 방식으론 무인 발송이 안 됨)
+// ══════════════════════════════════════════════════════════
+var AUTO_PO_EXCLUDE = ['또또컴퍼니'];          // 이메일로 받지만 공급 발주처가 아님(B2B 고객)
+var LS_AUTO_PO_SCHED = 'yb_auto_po_schedule';   // { 발주처: { on, times:['10:00'] } } — 클라우드 공유
+var LS_AUTO_PO_RUNNER = 'yb_auto_po_runner';    // '1' = 이 PC가 자동 발주를 돌림(PC마다 따로)
+var LS_AUTO_PO_SLOTS = 'yb_auto_po_slots';      // { 'YYYY-MM-DD|발주처|HH:MM': { status, id, keys, at, msg } }
+var _autoPo = { timer: null, busy: false, loadedAt: 0, fileName: '', fileAgeMin: 0, log: [] };
+
+function _poOrderKey(o){ return [String(o.order_no||'').trim(), String(o.vendor_code||'').trim(), String(o.option_name||'').trim()].join('|'); }
+function autoPoLoadSchedule(){ try { const v = JSON.parse(localStorage.getItem(LS_AUTO_PO_SCHED)||'{}'); return (v && typeof v === 'object') ? v : {}; } catch(_) { return {}; } }
+function autoPoSaveSchedule(s){ try { localStorage.setItem(LS_AUTO_PO_SCHED, JSON.stringify(s)); } catch(_){} try { _sbSaveKV('auto_po_schedule', s).catch(()=>{}); } catch(_){} }
+function autoPoIsRunner(){ try { return localStorage.getItem(LS_AUTO_PO_RUNNER) === '1'; } catch(_) { return false; } }
+function autoPoLoadSlots(){ try { const v = JSON.parse(localStorage.getItem(LS_AUTO_PO_SLOTS)||'{}'); return (v && typeof v === 'object') ? v : {}; } catch(_) { return {}; } }
+function autoPoSaveSlots(s){
+  // 14일 지난 기록은 정리
+  const cut = new Date(Date.now() - 14*86400e3).toISOString().slice(0,10);
+  for (const k of Object.keys(s)) if (k.slice(0,10) < cut) delete s[k];
+  try { localStorage.setItem(LS_AUTO_PO_SLOTS, JSON.stringify(s)); } catch(_){}
+}
+function _autoPoLog(msg){
+  const t = new Date().toLocaleTimeString('ko-KR', { hour:'2-digit', minute:'2-digit' });
+  _autoPo.log.unshift(`${t} ${msg}`); _autoPo.log.length = Math.min(_autoPo.log.length, 30);
+  console.log('[자동 발주]', msg);
+  try { const el = document.getElementById('autoPoLog'); if (el) el.innerHTML = _autoPo.log.map(l => `<div>${escHtml(l)}</div>`).join(''); } catch(_){}
+}
+// 이메일로 발주하는 공급 발주처
+function autoPoEmailVendors(){
+  const d = (typeof loadVendorDelivery === 'function') ? loadVendorDelivery() : {};
+  return Object.keys(d).filter(v => Array.isArray(d[v]) && d[v].includes('email') && !AUTO_PO_EXCLUDE.includes(v)).sort((a,b)=>a.localeCompare(b,'ko'));
+}
+function _autoPoParseTimes(txt){
+  return [...new Set(String(txt||'').split(/[,\s/]+/).map(t => {
+    const m = t.match(/^(\d{1,2}):?(\d{2})$/); if (!m) return null;
+    const h = +m[1], mi = +m[2]; if (h > 23 || mi > 59) return null;
+    return String(h).padStart(2,'0') + ':' + String(mi).padStart(2,'0');
+  }).filter(Boolean))].sort();
+}
+async function _autoPoApi(action, body){
+  const key = (typeof _mobileSyncKey === 'function') ? _mobileSyncKey() : '';
+  if (!key) throw new Error('연동 키가 없어요(📱 모바일 앱 연동 키를 먼저 넣어 주세요)');
+  const r = await fetch(_SB_URL + '/functions/v1/po-auto', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-sync-key': key },
+    body: JSON.stringify(Object.assign({ action }, body || {})),
+  });
+  const txt = await r.text();
+  let j = null; try { j = JSON.parse(txt); } catch(_){}
+  if (!r.ok) throw new Error((j && j.error) || (r.status === 403 ? '연동 키가 맞지 않아요' : ('서버 응답 ' + r.status)));
+  return j;
+}
+// 서버에 연결해 둔 Gmail 권한으로 1시간짜리 발송 토큰을 받아 앱의 Gmail 토큰 자리에 넣음
+async function autoPoEnsureGmailToken(){
+  if (typeof gmailTokenValid === 'function' && gmailTokenValid()) return true;
+  const t = await _autoPoApi('gmail_token');
+  gmailSetToken({ access_token: t.access_token, expires_at: Date.now() + (Number(t.expires_in)||3600)*1000, scope: GMAIL_SCOPES });
+  return true;
+}
+
+// ── 샵마인 엑셀 폴더(이 PC) ──
+var _autoPoDirHandle = null;
+async function autoPoPickFolder(){
+  try {
+    if (!window.showDirectoryPicker) { alert('이 화면에선 폴더 선택을 지원하지 않아요.'); return; }
+    const h = await window.showDirectoryPicker({ mode: 'read' });
+    _autoPoDirHandle = h;
+    await _idbPut('autoPoDirHandle', h);
+    renderAutoPoArea();
+  } catch(e) { if (e.name !== 'AbortError') alert('폴더 선택 오류: ' + e.message); }
+}
+async function _autoPoDir(interactive){
+  if (!_autoPoDirHandle) { try { _autoPoDirHandle = await _idbGet('autoPoDirHandle'); } catch(_){} }
+  const h = _autoPoDirHandle;
+  if (!h) return null;
+  try {
+    let perm = await h.queryPermission({ mode: 'read' });
+    if (perm === 'prompt' && interactive) perm = await h.requestPermission({ mode: 'read' });
+    return perm === 'granted' ? h : null;
+  } catch(_) { return null; }
+}
+// 폴더에서 가장 최근 샵마인 엑셀 → 앱에 불러오기(발주서 생성 탭에 파일 올린 것과 같음)
+async function autoPoLoadLatestFile(){
+  const dir = await _autoPoDir(false);
+  if (!dir) throw new Error('샵마인 엑셀 폴더 접근 권한이 없어요(🤖 자동 발주 설정에서 폴더를 다시 선택해 주세요)');
+  let best = null;
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind !== 'file' || !/\.xlsx?$/i.test(name) || /^~\$/.test(name)) continue;
+    if (!/shopmine|발송대기|샵마인/i.test(name)) continue;
+    const f = await h.getFile();
+    if (!best || f.lastModified > best.lastModified) best = f;
+  }
+  if (!best) throw new Error('폴더에 샵마인 엑셀이 없어요');
+  _autoPo.fileAgeMin = Math.round((Date.now() - best.lastModified) / 60000);
+  await new Promise(res => handleFile(best, res));
+  _autoPo.loadedAt = Date.now(); _autoPo.fileName = best.name;
+  _autoPoLog(`샵마인 파일 불러옴: ${best.name} (${_autoPo.fileAgeMin}분 전 파일, 주문 ${Array.isArray(allOrders)?allOrders.length:0}건)`);
+  return best;
+}
+// 이미 발주한 주문 키 — 발주서 다운로드 이력(최근 21일, 같은 발주처) + 승인 대기 중인 키
+function _autoPoDoneKeys(vendor){
+  const set = new Set();
+  const cut = new Date(Date.now() - 21*86400e3).toISOString().slice(0,10);
+  for (const h of (typeof loadDlHistory === 'function' ? loadDlHistory() : [])) {
+    if (!h || h.vendor !== vendor || String(h.date||'') < cut) continue;
+    for (const o of (h.orders||[])) set.add(_poOrderKey(o));
+  }
+  const slots = autoPoLoadSlots();
+  for (const [k, s] of Object.entries(slots)) {
+    if (k.split('|')[1] !== vendor || !s || !Array.isArray(s.keys)) continue;
+    if (['pending','approved','sending','sent'].includes(s.status)) s.keys.forEach(x => set.add(x));
+  }
+  return set;
+}
+function _autoPoVendorOrders(vendor){
+  const out = [];
+  for (const gk of Object.keys(groupedOrders||{})) if (gk.split('|')[0] === vendor) for (const o of groupedOrders[gk]||[]) out.push({ gk, o });
+  return out;
+}
+// 발주처 하나 준비 → 승인 요청
+async function autoPoPrepare(vendor, slotTime, extraWarn){
+  const today = _localISO();
+  const k = `${today}|${vendor}|${slotTime}`;
+  const slots = autoPoLoadSlots();
+  const done = _autoPoDoneKeys(vendor);
+  const fresh = _autoPoVendorOrders(vendor).filter(x => !done.has(_poOrderKey(x.o)));
+  if (!fresh.length) { slots[k] = { status: 'none', at: Date.now() }; autoPoSaveSlots(slots); _autoPoLog(`${vendor}: 새 주문 없음`); return; }
+  const warnings = [];
+  if (extraWarn) warnings.push(...extraWarn);
+  if (_autoPo.fileAgeMin > 40) warnings.push(`샵마인 파일이 ${_autoPo.fileAgeMin}분 전 것이에요(샵마인 알리미가 멈췄는지 확인)`);
+  const un = Array.isArray(unmatchedList) ? unmatchedList.length : 0;
+  if (un) warnings.push(`발주처를 못 찾은 주문 ${un}건 — 이 발주처 주문일 수 있어요(앱에서 확인)`);
+  // 발주서 자동 검토(발송 확인 팝업과 같은 기준)
+  const byGk = {};
+  for (const x of fresh) (byGk[x.gk] = byGk[x.gk] || []).push(x.o);
+  for (const [gk, list] of Object.entries(byGk)) {
+    try {
+      const v = verifyVendorBuild(vendor, gk.split('|')[1], list);
+      if (!v.ok || v.issues.length) warnings.push(...v.issues.slice(0, 3).map(s => `${_brandLabel(gk.split('|')[1])}: ${s}`));
+    } catch(e) { warnings.push('발주서 검토 오류: ' + e.message); }
+  }
+  const lines = {};
+  let units = 0;
+  for (const { o } of fresh) {
+    const name = [o.item_name || o.product || '', o.option_name || ''].filter(Boolean).join(' ').trim().slice(0, 40);
+    lines[name] = (lines[name]||0) + (Number(o.qty)||1);
+    units += Number(o.qty)||1;
+  }
+  const summary = {
+    count: fresh.length, units,
+    lines: Object.entries(lines).sort((a,b)=>b[1]-a[1]).slice(0, 15).map(([name, qty]) => ({ name, qty })),
+    warnings: warnings.slice(0, 8),
+    brands: [...new Set(Object.keys(byGk).map(gk => _brandLabel(gk.split('|')[1])).filter(Boolean))],
+    file: _autoPo.fileName,
+  };
+  const keys = fresh.map(x => _poOrderKey(x.o));
+  try {
+    const r = await _autoPoApi('request', { vendor, slot_date: today, slot_time: slotTime, summary, order_keys: keys });
+    slots[k] = { status: r.status || 'pending', id: r.id, keys, at: Date.now() };
+    _autoPoLog(`${vendor}: ${fresh.length}건 발주 준비 → 폰 승인 요청${warnings.length ? ` (⚠️ ${warnings.length})` : ''}`);
+  } catch(e) {
+    slots[k] = { status: 'error', msg: e.message, at: Date.now() };
+    _autoPoLog(`${vendor}: 승인 요청 실패 — ${e.message}`);
+  }
+  autoPoSaveSlots(slots);
+}
+// 승인된 건 보내기
+async function autoPoSend(k, slot){
+  const vendor = k.split('|')[1];
+  const slots = autoPoLoadSlots();
+  slots[k] = Object.assign({}, slot, { status: 'sending' }); autoPoSaveSlots(slots);
+  let ok = false, msg = '';
+  try {
+    const want = new Set(slot.keys || []);
+    const have = () => new Set(_autoPoVendorOrders(vendor).map(x => _poOrderKey(x.o)));
+    if (![...want].every(x => have().has(x))) await autoPoLoadLatestFile();
+    // 승인 사이에 사람이 따로 발주한 건은 빼고, 샵마인에서 사라진(취소 등) 건도 빠짐
+    const dl = new Set();
+    const cut = new Date(Date.now() - 21*86400e3).toISOString().slice(0,10);
+    for (const h of loadDlHistory()) if (h && h.vendor === vendor && String(h.date||'') >= cut) for (const o of (h.orders||[])) dl.add(_poOrderKey(o));
+    const nowHave = have();
+    const sendKeys = new Set([...want].filter(x => nowHave.has(x) && !dl.has(x)));
+    const missing = [...want].filter(x => !nowHave.has(x)).length;
+    const already = [...want].filter(x => dl.has(x)).length;
+    if (!sendKeys.size) throw new Error(`보낼 주문이 없어요(사라진 주문 ${missing}건 · 이미 발주한 주문 ${already}건)`);
+    await autoPoEnsureGmailToken();
+    const res = await autoSendVendor(vendor, { auto: true, onlyKeys: sendKeys });
+    ok = true;
+    msg = `${sendKeys.size}건 메일 보냄 (첨부 ${res && res.attachments || 0}개)` + (missing ? ` · 샵마인에서 사라진 ${missing}건 제외` : '') + (already ? ` · 이미 발주한 ${already}건 제외` : '');
+  } catch(e) { msg = e.message; }
+  const s2 = autoPoLoadSlots();
+  s2[k] = Object.assign({}, slot, { status: ok ? 'sent' : 'failed', msg, at: Date.now() });
+  autoPoSaveSlots(s2);
+  _autoPoLog(`${vendor}: ${ok ? '✅ ' : '⚠️ 실패 — '}${msg}`);
+  try { await _autoPoApi('result', { id: slot.id, ok, message: msg }); } catch(_){}
+}
+async function autoPoPoll(){
+  const slots = autoPoLoadSlots();
+  const waiting = Object.entries(slots).filter(([, s]) => s && s.id && s.status === 'pending');
+  if (!waiting.length) return;
+  const rows = await _autoPoApi('status', { ids: waiting.map(([, s]) => s.id) });
+  for (const r of rows || []) {
+    const ent = waiting.find(([, s]) => s.id === r.id);
+    if (!ent) continue;
+    const [k, s] = ent;
+    if (r.status === 'approved') await autoPoSend(k, s);
+    else if (r.status === 'held') { const s2 = autoPoLoadSlots(); s2[k] = Object.assign({}, s, { status: 'held' }); autoPoSaveSlots(s2); _autoPoLog(`${k.split('|')[1]}: 보류됨(${r.decided_by||''})`); }
+  }
+}
+function _hhmm(d){ return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); }
+async function autoPoTick(){
+  if (_autoPo.busy || !autoPoIsRunner()) return;
+  _autoPo.busy = true;
+  try {
+    const now = new Date(), today = _localISO(), hm = _hhmm(now);
+    const sched = autoPoLoadSchedule(), slots = autoPoLoadSlots();
+    const due = [];
+    for (const v of autoPoEmailVendors()) {
+      const c = sched[v];
+      if (!c || !c.on) continue;
+      const times = (c.times||[]).filter(t => t <= hm && !slots[`${today}|${v}|${t}`]);
+      if (!times.length) continue;
+      // 앱이 꺼져 있다 켜져서 지난 회차가 여러 개면 마지막 회차 하나로 합쳐 준비
+      const last = times[times.length - 1];
+      times.slice(0, -1).forEach(t => { slots[`${today}|${v}|${t}`] = { status: 'merged', at: Date.now() }; });
+      const late = Math.round((now - new Date(`${today}T${last}:00`)) / 60000);
+      due.push({ v, t: last, warn: late > 30 ? [`예정(${last})보다 ${late}분 늦게 준비됐어요(앱이 꺼져 있었음)`] : [] });
+    }
+    autoPoSaveSlots(slots);
+    if (due.length) {
+      try { await autoPoLoadLatestFile(); }
+      catch(e) {
+        _autoPoLog('파일 불러오기 실패 — ' + e.message);
+        const s2 = autoPoLoadSlots();
+        due.forEach(d => { s2[`${today}|${d.v}|${d.t}`] = { status: 'error', msg: e.message, at: Date.now() }; });
+        autoPoSaveSlots(s2);
+        try { await _autoPoApi('notify', { title: '⚠️ 자동 발주 준비 실패', body: `${due.map(d=>d.v).join(', ')} — ${e.message}`, tag: 'po-file' }); } catch(_){}
+        due.length = 0;
+      }
+      for (const d of due) await autoPoPrepare(d.v, d.t, d.warn);
+    }
+    await autoPoPoll();
+  } catch(e) { _autoPoLog('오류 — ' + e.message); }
+  finally { _autoPo.busy = false; try { renderAutoPoStatus(); } catch(_){} }
+}
+function autoPoStart(){
+  if (_autoPo.timer) { clearInterval(_autoPo.timer); _autoPo.timer = null; }
+  if (!autoPoIsRunner()) return;
+  _autoPo.timer = setInterval(autoPoTick, 60 * 1000);
+  setTimeout(autoPoTick, 8000);
+}
+function autoPoSetRunner(on){
+  try { on ? localStorage.setItem(LS_AUTO_PO_RUNNER, '1') : localStorage.removeItem(LS_AUTO_PO_RUNNER); } catch(_){}
+  autoPoStart();
+  renderAutoPoArea();
+  _poShowToast(on ? '🤖 이 PC에서 자동 발주를 켰어요' : '자동 발주를 껐어요');
+}
+function autoPoSaveScheduleFromUI(){
+  const s = autoPoLoadSchedule();
+  let bad = [];
+  document.querySelectorAll('[data-autopo-vendor]').forEach(row => {
+    const v = row.getAttribute('data-autopo-vendor');
+    const on = row.querySelector('input[type=checkbox]').checked;
+    const raw = row.querySelector('input[type=text]').value;
+    const times = _autoPoParseTimes(raw);
+    if (raw.trim() && !times.length) bad.push(v);
+    s[v] = { on: on && times.length > 0, times };
+  });
+  autoPoSaveSchedule(s);
+  renderAutoPoArea();
+  _poShowToast(bad.length ? `⚠️ 시각을 못 읽은 발주처: ${bad.join(', ')} (예: 10:00, 14:30)` : '✅ 자동 발주 시각 저장');
+}
+// Gmail 서버 연결(한 번만) — 크롬에서: 클라이언트 비밀번호 저장 → 구글 로그인 → 서버가 재발급 토큰 보관
+async function autoPoSaveSecret(){
+  const sec = (document.getElementById('autoPoSecret')||{}).value || '';
+  const cid = (typeof gmailGetClientId === 'function') ? gmailGetClientId() : '';
+  if (!cid) { alert('먼저 📧 Gmail 자동발송 탭에서 OAuth Client ID를 등록해 주세요.'); return; }
+  if (!sec.trim()) { alert('구글 클라우드 콘솔의 OAuth 클라이언트 보안 비밀번호를 넣어 주세요.'); return; }
+  try { await _autoPoApi('set_client_secret', { client_id: cid, secret: sec.trim() }); document.getElementById('autoPoSecret').value = ''; _poShowToast('✅ 비밀번호를 서버에 저장했어요 — 이제 Gmail 서버 연결을 눌러 주세요'); renderAutoPoArea(); }
+  catch(e) { alert('저장 실패: ' + e.message); }
+}
+function autoPoConnectGmail(){
+  if (/Electron/i.test(navigator.userAgent)) { alert('데스크톱 앱에선 구글 로그인 창이 안 열려요. 크롬에서 발주 자동화 웹 버전을 열고 같은 버튼을 눌러 주세요(한 번만 하면 돼요).'); return; }
+  const cid = (typeof gmailGetClientId === 'function') ? gmailGetClientId() : '';
+  if (!cid) { alert('먼저 📧 Gmail 자동발송 탭에서 OAuth Client ID를 등록해 주세요.'); return; }
+  if (!window.google || !google.accounts || !google.accounts.oauth2) { alert('구글 로그인 스크립트를 아직 불러오는 중이에요. 잠시 후 다시 눌러 주세요.'); return; }
+  const client = google.accounts.oauth2.initCodeClient({
+    client_id: cid, scope: GMAIL_SCOPES, ux_mode: 'popup', select_account: true,
+    callback: async (resp) => {
+      if (resp.error || !resp.code) { alert('구글 로그인 실패: ' + (resp.error || '코드 없음')); return; }
+      try { await _autoPoApi('gmail_connect', { code: resp.code }); _poShowToast('✅ Gmail 서버 연결 완료 — 자동 발주 메일을 보낼 수 있어요'); renderAutoPoArea(); }
+      catch(e) { alert('Gmail 서버 연결 실패: ' + e.message); }
+    },
+  });
+  client.requestCode();
+}
+function renderAutoPoStatus(){
+  const el = document.getElementById('autoPoToday');
+  if (!el) return;
+  const today = _localISO(), slots = autoPoLoadSlots();
+  const LBL = { pending:['폰 승인 대기','#B45309'], approved:['보내는 중','#2563EB'], sending:['보내는 중','#2563EB'], sent:['보냄','#047857'], failed:['실패','#B91C1C'], held:['보류','#6B7280'], none:['새 주문 없음','#6B7280'], merged:['다음 회차로 합침','#6B7280'], error:['준비 실패','#B91C1C'] };
+  const rows = Object.entries(slots).filter(([k]) => k.startsWith(today + '|')).sort((a,b) => a[0].localeCompare(b[0]));
+  el.innerHTML = rows.length ? rows.map(([k, s]) => {
+    const [, v, t] = k.split('|'); const [l, c] = LBL[s.status] || [s.status, '#6B7280'];
+    return `<div style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--border);font-size:12px"><span style="width:44px;color:var(--text3)">${escHtml(t)}</span><b style="width:110px">${escHtml(v)}</b><span style="color:${c};font-weight:600;width:96px">${l}</span><span style="color:var(--text3);flex:1">${escHtml(s.msg || (s.keys ? s.keys.length + '건' : ''))}</span></div>`;
+  }).join('') : '<p style="font-size:12px;color:var(--text3)">오늘 자동 발주 기록이 아직 없어요.</p>';
+}
+async function renderAutoPoArea(){
+  const el = document.getElementById('autoPoArea');
+  if (!el) return;
+  const runner = autoPoIsRunner();
+  const sched = autoPoLoadSchedule();
+  const vendors = autoPoEmailVendors();
+  const syncOk = !!((typeof _mobileSyncKey === 'function') && _mobileSyncKey());
+  let dirName = '';
+  try { const h = _autoPoDirHandle || await _idbGet('autoPoDirHandle'); if (h) { _autoPoDirHandle = h; dirName = h.name; } } catch(_){}
+  let gm = null;
+  if (syncOk) { try { gm = await _autoPoApi('gmail_status'); } catch(_){} }
+  const isElectron = /Electron/i.test(navigator.userAgent);
+  const rows = vendors.map(v => {
+    const c = sched[v] || {};
+    return `<div data-autopo-vendor="${escHtml(v)}" style="display:grid;grid-template-columns:24px 130px 1fr;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)">
+      <input type="checkbox" ${c.on ? 'checked' : ''}><b style="font-size:13px">${escHtml(v)}</b>
+      <input class="inp" type="text" value="${escHtml((c.times||[]).join(', '))}" placeholder="발주 시각 예: 10:00, 14:30" style="font-size:12px">
+    </div>`;
+  }).join('');
+  el.innerHTML = `
+  <div class="card">
+    <div class="card-title">🤖 자동 발주 (이메일 발주처)</div>
+    <div class="alert alert-info" style="font-size:12px;margin-bottom:12px;line-height:1.7">
+      정해진 시각이 되면 <b>이 PC의 앱</b>이 샵마인 엑셀 폴더에서 최신 파일을 읽어 발주처별 발주서를 만들고, <b>폰으로 승인 요청</b>을 보내요. 폰에서 <b>[보내기]</b>를 누르면 그 발주처에 메일이 나가요.<br>
+      · 이미 발주서를 만든 주문(발주서 다운로드 이력)은 빼고 <b>새 주문만</b> 보내요 · 매칭 안 된 주문·검토 오류는 폰 알림에 경고로 같이 떠요<br>
+      · 샵마인을 켜 둔 PC에서 이 앱을 켜 두셔야 돌아가요(카톡·사이트 발주처는 지금처럼 직접)
+    </div>
+    <div style="display:grid;gap:10px;margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="width:150px;font-size:13px">① 연동 키</b>${syncOk ? '<span style="color:#047857;font-size:12px">✅ 있음</span>' : '<span style="color:#B91C1C;font-size:12px">❌ 없음 — 매출 보고 탭의 📱 모바일 앱 연동 키를 먼저 넣어 주세요</span>'}</div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="width:150px;font-size:13px">② Gmail 서버 연결</b>${gm && gm.connected ? '<span style="color:#047857;font-size:12px">✅ 연결됨</span>' : `<span style="color:#B45309;font-size:12px">${gm ? (gm.has_secret ? '비밀번호 저장됨 — 연결 버튼을 눌러 주세요' : '아직 안 됨') : '확인 불가'}</span>`}
+        ${gm && gm.connected ? '' : `<input class="inp" id="autoPoSecret" type="password" placeholder="OAuth 클라이언트 보안 비밀번호" style="width:220px;font-size:12px"><button class="btn btn-sm" onclick="autoPoSaveSecret()">비밀번호 저장</button>`}
+        <button class="btn btn-sm" onclick="autoPoConnectGmail()">${gm && gm.connected ? '다시 연결' : 'Gmail 서버 연결'}</button>
+        ${isElectron && !(gm && gm.connected) ? '<span style="font-size:11px;color:var(--text3)">(연결은 크롬 웹 버전에서 한 번만)</span>' : ''}</div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="width:150px;font-size:13px">③ 샵마인 엑셀 폴더</b><span style="font-size:12px">${dirName ? '📁 ' + escHtml(dirName) : '<span style="color:#B45309">선택 안 됨</span>'}</span><button class="btn btn-sm" onclick="autoPoPickFolder()">폴더 선택</button><span style="font-size:11px;color:var(--text3)">(샵마인 알리미가 엑셀을 저장하는 폴더 · 이 PC에서)</span></div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="width:150px;font-size:13px">④ 이 PC에서 실행</b>
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" ${runner ? 'checked' : ''} onchange="autoPoSetRunner(this.checked)"> 이 PC가 자동 발주를 돌려요</label>
+        <span style="font-size:11px;color:var(--text3)">(샵마인 PC 한 대에서만 켜 주세요)</span></div>
+    </div>
+    <div style="font-size:13px;font-weight:700;margin-bottom:6px">발주처별 발주 시각 <span style="font-weight:400;font-size:11px;color:var(--text3)">— 체크한 발주처만, 하루 여러 번은 쉼표로(예: 10:00, 14:30). 모든 PC 공유</span></div>
+    ${rows || '<p style="font-size:12px;color:var(--text3)">이메일로 받는 발주처가 없어요(📇 발주처 양식에서 전달 방식을 이메일로).</p>'}
+    <button class="btn btn-primary" style="margin-top:10px" onclick="autoPoSaveScheduleFromUI()">시각 저장</button>
+  </div>
+  <div class="card">
+    <div class="card-title">📋 오늘 자동 발주 <button class="btn btn-sm" style="float:right;font-size:11px" onclick="autoPoTick()">지금 확인</button></div>
+    <div id="autoPoToday"></div>
+    <div style="font-size:12px;font-weight:600;margin:10px 0 4px">이 PC 기록</div>
+    <div id="autoPoLog" style="font-size:11px;color:var(--text3);max-height:160px;overflow:auto">${_autoPo.log.map(l => `<div>${escHtml(l)}</div>`).join('') || (runner ? '대기 중' : '이 PC에선 꺼져 있어요')}</div>
+  </div>`;
+  renderAutoPoStatus();
+}
+
 function emailOne(gk){
   const [v] = gk.split('|');
   _showSendConfirmModal(v, () => autoSendVendor(v));
