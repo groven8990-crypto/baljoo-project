@@ -20186,7 +20186,8 @@ function _srSalesAmt(o){
   let base = Number(o.order_amt)||0;
   // 뻥튀기(자꾸가게 쿠팡)는 쿠폰 적용가로 — 업로드 때는 판매자상품코드가 비어 발주처를 못 정해서 고정가가 안 붙고
   // 정상가(13,300원)로 남는 경우가 있어, 발주처가 정해진 뒤인 여기서 다시 계산
-  if (o.vendor_key === '참맛더드림' && /뻥튀기/.test(String(o.product||'')) && /자꾸가게/.test(String(o.alias_raw||o.alias||'')) && typeof _ppungtigiSetPrice === 'function') {
+  // (식자재코리아로 들어온 뻥튀기는 식자재 공급가 × 수량이 실제 매출이라 쿠팡 쿠폰가로 바꾸면 안 됨 — 별칭이 자꾸가게라 걸리고 있었음)
+  if (o.vendor_key === '참맛더드림' && /뻥튀기/.test(String(o.product||'')) && /자꾸가게/.test(String(o.alias_raw||o.alias||'')) && o.shop_mall !== '식자재코리아' && typeof _ppungtigiSetPrice === 'function') {
     let sets = 1;
     for (const t of [o.option_name, o.select_opt, o.disp_opt, o.product]) { const m = String(t||'').match(/(\d+)\s*세트/); if (m) { sets = parseInt(m[1]) || 1; break; } }
     base = _ppungtigiSetPrice(sets) * (Number(o.qty)||1);
