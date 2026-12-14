@@ -3702,6 +3702,8 @@ function _sikjaeVendorFromCode(code, pn){
   const c = String(code||'').trim().toLowerCase();
   if (c.startsWith('dongil3')) return '우리뜰';
   if (c.startsWith('dongil')) return '동일';
+  // ppt_* = 참맛더드림 현미 스낵(오곡·녹차·카무트·한입 등) — 코드 등록이 없어도 항상 참맛더드림(사장님 확인: 참맛 상품은 옐로우브릿지 판매)
+  if (c.startsWith('ppt')) return '참맛더드림';
   // 식자재코리아로 들어온 실비김치는 해담별이 아니라 늘푸른우리로 발주(사장님 요청, 11/26) — 쇼핑몰 실비김치는 그대로 해담별
   { const p = String(pn||''); if (p.includes('실비') && p.includes('김치')) return '늘푸른우리'; }
   return (typeof detectVendor === 'function') ? detectVendor(code, pn) : null;
