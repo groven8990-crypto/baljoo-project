@@ -14365,6 +14365,21 @@ _seedMacCompanyBankEntry();
 _silbiKimchiToHaedamV1();
 _manseongOnionToNeulV1();
 _abaloneToHaedamV1();
+// 11번가 박대(판매자코드 일비]박대/2P+,P,P+) "왕특대 37cm 내외, 8미" 옵션 → 일비 품목명 P, 수량 8 (사장님 12/14 확인).
+// 그전엔 일비]박대/ 로 시작하는 다른 등록 코드("대 28-30cm 5미 진공-2")에 잘못 걸렸음. 옵션 키워드로 이 옵션만 잡도록 PC마다 한 번 추가
+function _ilbiWangteukdae8V1(){
+  try{
+    if (localStorage.getItem('yb_ilbi_wangteuk8_v1')) return;
+    const codes = loadCodes();
+    const kw = '왕특대 37cm 내외,구성:8미';
+    if (!codes.some(c => c.originalCode === '일비]박대/2P+,P,P+' && c.optKw === kw)) {
+      codes.unshift({ originalCode:'일비]박대/2P+,P,P+', code:'일비]박대/P-8', vendor:'일비', product:'', optKw:kw });
+      saveCodes(codes);
+    }
+    localStorage.setItem('yb_ilbi_wangteuk8_v1', '1');
+  }catch(e){}
+}
+_ilbiWangteukdae8V1();
 // 엠에이씨컴퍼니 송금처를 "(주)엠에이씨컴퍼니" 하나로 정리 — 계좌 없는 'MAC컴퍼니' 빈 항목, '주식회사 엠에이씨컴퍼니'
 // 중복 항목을 없애고 계좌 있는 항목 하나만 "(주)엠에이씨컴퍼니" 이름으로 남김 (사장님 요청: 그 이름으로 입력하면 계좌까지 뜨게)
 function _macBankUnifyV1(){
