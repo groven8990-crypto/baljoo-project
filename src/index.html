@@ -3371,6 +3371,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   _sbLoadKV('coupon_price').then(remote=>{
     if(Array.isArray(remote)) localStorage.setItem('yb_coupon_price', JSON.stringify(remote));
   }).catch(()=>{});
+  _sbLoadKV('partner_prices').then(remote=>{
+    if(remote && typeof remote==='object' && !Array.isArray(remote)) localStorage.setItem('yb_partner_prices', JSON.stringify(Object.assign({}, remote, JSON.parse(localStorage.getItem('yb_partner_prices')||'{}'))));
+  }).catch(()=>{});
   _sbLoadKV('kakao_room_names').then(remote=>{
     if(remote && typeof remote==='object') localStorage.setItem(LS_KAKAO_ROOM_NAMES, JSON.stringify(remote));
   }).catch(()=>{});
@@ -3876,11 +3879,11 @@ function _addPartnerOrdersFromRows(rows, hr, fileName){
     const vk = (typeof detectVendor === 'function' ? detectVendor('', pn, optCol) : null) || _grinchemResolveVendor(pn);
     const order = {
       vendor_code: '', vendor_opt: '', vendor_key: vk, alias, alias_raw: alias,
-      shop_mall: partner, b2b_partner: partner,
+      shop_mall: 'B2B-' + partner, b2b_partner: partner,  // B2B- 로 시작하면 매출 보고 B2B 매출로 따로 잡히고 판매수수료 0
       item_name: item, option_name: option, opt_mapped: false, opt_needs_check: false, mapped_code: '', unmatched: !vk,
       recv_name, recv_phone: String(r[C.rp]||'').replace(/^'/,'').trim(), zip: '', addr: String(r[C.ad]||'').trim(),
       memo: C.mm >= 0 ? String(r[C.mm]||'').trim() : '', product: pn, select_opt: optCol || pn, disp_opt: optCol || pn,
-      qty, code_qty: 1, order_no, buyer: partner, buyer_phone: '', carrier: '', order_amt: 0, order_date: _localISO(),
+      qty, code_qty: 1, order_no, buyer: partner, buyer_phone: '', carrier: '', order_amt: (_partnerPrice(partner, item, option) || 0) * qty, order_date: _localISO(),
       // 판매처 이름으로 보내야 하는 주문 — 발주서의 보내는분성명/전화번호를 배송처 값으로(식자재코리아와 같은 방식)
       ship_sender_name: partner, ship_sender_phone: C.sc >= 0 ? String(r[C.sc]||'').trim() : '',
     };
@@ -3889,8 +3892,39 @@ function _addPartnerOrdersFromRows(rows, hr, fileName){
     else unmatchedList.push(order);
     added++; totalCount++;
   }
+  // 판매가(거래처에 받는 개당 금액)가 아직 없는 품목은 한 번 물어서 저장 → 매출 보고에 매출로 잡힘(사장님 12/15: 매출이 0으로 나옴)
+  _partnerAskMissingPrices();
   return { added, dupSkipped };
 }
+// 거래처 판매가 표: { '젊음티엔에스|순살갈치 4팩': 개당 판매가 } — 클라우드(kv)에도 저장
+function _partnerPrices(){ try { return JSON.parse(localStorage.getItem('yb_partner_prices')||'{}') || {}; } catch(_) { return {}; } }
+function _partnerPriceKey(partner, item, option){ return String(partner||'').trim() + '|' + (String(item||'') + ' ' + String(option||'')).trim(); }
+function _partnerPrice(partner, item, option){ return Number(_partnerPrices()[_partnerPriceKey(partner, item, option)]) || 0; }
+function _partnerSavePrice(key, v){
+  const m = _partnerPrices(); if (v > 0) m[key] = v; else delete m[key];
+  try { localStorage.setItem('yb_partner_prices', JSON.stringify(m)); } catch(_){}
+  try { _sbSaveKV('partner_prices', m).catch(()=>{}); } catch(_){}
+}
+function _partnerApplyPrices(){
+  for (const o of (allOrders||[])) if (o.b2b_partner) o.order_amt = _partnerPrice(o.b2b_partner, o._item0 != null ? o._item0 : o.item_name, o._opt0 != null ? o._opt0 : o.option_name) * (Number(o._qty0 != null ? o._qty0 : o.qty) || 1);
+}
+function _partnerAskMissingPrices(all){
+  const seen = new Set();
+  for (const o of (allOrders||[])) {
+    if (!o.b2b_partner) continue;
+    const it = o._item0 != null ? o._item0 : o.item_name, op = o._opt0 != null ? o._opt0 : o.option_name;
+    const k = _partnerPriceKey(o.b2b_partner, it, op);
+    if (seen.has(k)) continue; seen.add(k);
+    const cur = Number(_partnerPrices()[k]) || 0;
+    if (cur && !all) continue;
+    const v = prompt(`${o.b2b_partner} — "${(it + ' ' + op).trim()}" 1개 판매가(거래처에 받는 금액, 원)는?\n(매출 보고에 '수량 × 판매가'로 잡혀요. 모르면 비워 두세요)`, cur ? String(cur) : '');
+    if (v === null) continue;
+    const n = parseInt(String(v).replace(/[^\d]/g, '')) || 0;
+    _partnerSavePrice(k, n);
+  }
+  _partnerApplyPrices();
+}
+function partnerEditPrices(){ _partnerAskMissingPrices(true); try { renderLoadedFiles(); renderStep2(); renderStep3(); _rgRerender(); } catch(_){} }
 // 도매꾹: 선택사항에 여러 옵션이 묶여서 온 주문(예: "화이트,그레이" 또는 콤마 없이 "화이트 그레이")은
 // 실제로는 옵션별로 별도 품목이 함께 배송되는 것 → 옵션 개수만큼 행을 나눠서 생성
 // 콤마가 없으면 상품명 끝의 ", 옵션1, 옵션2" 나열과 대조해서 진짜 옵션 묶음인지 확인 후에만 나눔
@@ -9828,6 +9862,7 @@ function rematchAllOrders(){
         if (_poov.qty != null && _poov.qty !== '') o.code_qty = _poov.qty;
         if (_poov.qtyAbs != null && Number(_poov.qtyAbs) > 0) { o.qty = Number(_poov.qtyAbs); o.code_qty = 1; }
       }
+      o.order_amt = _partnerPrice(o.b2b_partner, o._item0, o._opt0) * (Number(o._qty0) || 1);
       o.vendor_key = _pvk; o.unmatched = !_pvk;
       if (_pvk) { const _gk = _pvk + '|' + o.alias; (groupedOrders[_gk] || (groupedOrders[_gk] = [])).push(o); } else unmatchedList.push(o);
       continue;
@@ -14109,7 +14144,8 @@ function renderLoadedFiles(){
   const bar=document.getElementById('loadedFilesBar');
   if(!bar) return;
   if(!loadedFileNames.length){bar.innerHTML='';return;}
-  bar.innerHTML='📁 <b>업로드된 파일:</b> '+loadedFileNames.map(n=>'<span style="background:var(--bg2);border-radius:4px;padding:2px 7px;margin:0 3px">'+escHtml(n)+'</span>').join('');
+  bar.innerHTML='📁 <b>업로드된 파일:</b> '+loadedFileNames.map(n=>'<span style="background:var(--bg2);border-radius:4px;padding:2px 7px;margin:0 3px">'+escHtml(n)+'</span>').join('')
+    + ((allOrders||[]).some(o=>o.b2b_partner) ? ' <button class="btn btn-sm" style="font-size:11px;margin-left:4px" onclick="partnerEditPrices()" title="거래처 발주서(젊음티엔에스 등) 품목의 판매가 — 매출 보고에 쓰임">💲 거래처 판매가</button>' : '');
 }
 function handleFileAdd(file, onDone){
   if(!file) { if(typeof onDone==='function') onDone(); return; }
