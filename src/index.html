@@ -3826,6 +3826,61 @@ function _addSikjaeOrdersFromRows(rows, hr){
   if (replaced) { for (const k of Object.keys(groupedOrders||{})) if (!groupedOrders[k].length) delete groupedOrders[k]; rematchAllOrders(); }
   return { added: added - replaced, dupSkipped, replaced };
 }
+// ── 거래처가 보내 주는 간단 발주서(성함·연락처·주소·상품명·옵션·수량·배송요청사항·배송처·배송처연락처) ──
+// 예: "그로븐_1215_발주서.xlsx" — 젊음티엔에스 같은 판매처가 자기 이름으로 보내 달라고 주는 주문.
+// 판매자상품코드·주문번호가 없어서 예전엔 "헤더를 찾을 수 없습니다"로 앱·발주 자동화에 안 들어갔음(사장님 12/15)
+function _isPartnerOrderRows(rows){
+  if (!Array.isArray(rows) || !rows.length) return false;
+  for (let i = 0; i < Math.min(5, rows.length); i++) {
+    const h = (rows[i] || []).map(c => String(c||'').replace(/\s+/g,''));
+    if (h.includes('성함') && h.includes('주소') && h.includes('상품명') && h.includes('수량') && h.includes('배송처')) return i;
+  }
+  return false;
+}
+function _addPartnerOrdersFromRows(rows, hr, fileName){
+  const H = (rows[hr] || []).map(c => String(c||'').replace(/\s+/g,''));
+  const col = (...ns) => { for (const n of ns) { const i = H.indexOf(n); if (i >= 0) return i; } return -1; };
+  const C = { rn: col('성함','받는분','수령자'), rp: col('연락처','전화번호','휴대폰'), ad: col('주소'), pn: col('상품명'), op: col('옵션'),
+              qt: col('수량'), mm: col('배송요청사항','배송메모','배송메세지'), sl: col('배송처'), sc: col('배송처연락처') };
+  const fn = String(fileName||'');
+  // 파일명에 사업자가 적혀 옴(그로븐_1215_발주서) — 옐로우브릿지면 자꾸가게, 아니면 그로븐(로또상회)
+  const alias = /옐로우|YB|자꾸/i.test(fn) ? '자꾸가게' : '로또상회';
+  const md = (fn.match(/(?:^|[^\d])(\d{4})(?:[^\d]|$)/) || [])[1] || (_localISO().slice(5,7) + _localISO().slice(8,10));
+  const existing = new Set(allOrders.map(o => String(o.order_no||'').trim()));
+  let added = 0, dupSkipped = 0, n = 0;
+  for (let i = hr + 1; i < rows.length; i++) {
+    const r = rows[i]; if (!r || r.every(c => String(c||'').trim() === '')) continue;
+    const recv_name = String(r[C.rn]||'').trim(); const pn = String(r[C.pn]||'').trim();
+    if (!recv_name || !pn) continue;
+    n++;
+    const partner = String(r[C.sl]||'').trim() || '거래처';
+    const order_no = `${partner}-${md}-${n}`;
+    if (existing.has(order_no)) { dupSkipped++; continue; }
+    existing.add(order_no);
+    const optCol = C.op >= 0 ? String(r[C.op]||'').trim() : '';
+    const packM = pn.match(/\*\s*(\d+)\s*(팩|개|봉|세트|미|병|통)/);
+    const qty = parseInt(String(r[C.qt]||'').replace(/[^\d]/g,'')) || 1;
+    let item = pn.replace(/\[[^\]]*\]/g,'').replace(/\*\s*\d+\s*(팩|개|봉|세트|미|병|통)/,'').replace(/\S*!!/g,'').replace(/\s+/g,' ').trim();
+    let option = optCol || (packM ? packM[1] + packM[2] : '');
+    if (/순살\s*갈치/.test(pn)) item = '순살갈치';
+    const vk = (typeof detectVendor === 'function' ? detectVendor('', pn, optCol) : null) || _grinchemResolveVendor(pn);
+    const order = {
+      vendor_code: '', vendor_opt: '', vendor_key: vk, alias, alias_raw: alias,
+      shop_mall: partner, b2b_partner: partner,
+      item_name: item, option_name: option, opt_mapped: false, opt_needs_check: false, mapped_code: '', unmatched: !vk,
+      recv_name, recv_phone: String(r[C.rp]||'').replace(/^'/,'').trim(), zip: '', addr: String(r[C.ad]||'').trim(),
+      memo: C.mm >= 0 ? String(r[C.mm]||'').trim() : '', product: pn, select_opt: optCol || pn, disp_opt: optCol || pn,
+      qty, code_qty: 1, order_no, buyer: partner, buyer_phone: '', carrier: '', order_amt: 0, order_date: _localISO(),
+      // 판매처 이름으로 보내야 하는 주문 — 발주서의 보내는분성명/전화번호를 배송처 값으로(식자재코리아와 같은 방식)
+      ship_sender_name: partner, ship_sender_phone: C.sc >= 0 ? String(r[C.sc]||'').trim() : '',
+    };
+    allOrders.push(order);
+    if (vk) { const gk = vk + '|' + alias; (groupedOrders[gk] || (groupedOrders[gk] = [])).push(order); }
+    else unmatchedList.push(order);
+    added++; totalCount++;
+  }
+  return { added, dupSkipped };
+}
 // 도매꾹: 선택사항에 여러 옵션이 묶여서 온 주문(예: "화이트,그레이" 또는 콤마 없이 "화이트 그레이")은
 // 실제로는 옵션별로 별도 품목이 함께 배송되는 것 → 옵션 개수만큼 행을 나눠서 생성
 // 콤마가 없으면 상품명 끝의 ", 옵션1, 옵션2" 나열과 대조해서 진짜 옵션 묶음인지 확인 후에만 나눔
@@ -4199,7 +4254,17 @@ function handleFile(file, onDone) {
         try { logUpload(file, fileBuf, allOrders); } catch(_){}
         return;
       }
-      // 식자재코리아 주문내역서 자동 감지 → 별도 파서로 라우팅
+      // 거래처 간단 발주서(성함·주소·상품명·수량·배송처) → 별도 파서
+      const partnerHr = _isPartnerOrderRows(rows);
+      if (partnerHr !== false) {
+        groupedOrders={};unmatchedList=[];allOrders=[];totalCount=0;loadedFileNames=[];_mergeDecisions=new Set();
+        const res = _addPartnerOrdersFromRows(rows, partnerHr, file.name);
+        setSt('거래처 발주서 ' + res.added + '건 로드됨' + (res.dupSkipped?` (중복 ${res.dupSkipped} 제외)`:''));
+        _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
+        loadedFileNames.push(file.name); renderLoadedFiles(); saveToHistory(file.name, allOrders); saveLastFile(file.name); showLastFileCard();
+        try { logUpload(file, fileBuf, allOrders); } catch(_){}
+        return;
+      }
       const sikjaeHr = _isSikjaeRows(rows);
       if (sikjaeHr !== false) {
         groupedOrders={};unmatchedList=[];allOrders=[];totalCount=0;loadedFileNames=[];_mergeDecisions=new Set();
@@ -9739,6 +9804,24 @@ function rematchAllOrders(){
   for(const o of allOrders){
     // 매출·매입 기록용 수기 B2B(등록 안 된 공급처) — 발주처 매칭·발주서·미매칭 목록에서 빼고, 공급처 이름만 붙여 둠
     if (o.sales_only) { o.vendor_key = o.sales_vendor || '기타'; o.unmatched = false; o.code_qty = 1; if (o._qty0 == null) o._qty0 = o.qty; continue; }
+    // 거래처 간단 발주서(_addPartnerOrdersFromRows) 주문 — 판매자상품코드가 없어서 일반 재매칭(detectVendor+parseParts)을
+    // 태우면 발주처·품목명이 날아감 → 상품명 키워드로 발주처만 다시 정하고, 품목·옵션은 읽을 때 값 유지(한 건 수정은 반영)
+    if (o.b2b_partner) {
+      const _pvk = detectVendor('', o.product, o.select_opt) || _grinchemResolveVendor(o.product);
+      if (o._item0 == null) { o._item0 = o.item_name; o._opt0 = o.option_name; }
+      o.item_name = o._item0; o.option_name = o._opt0; o.code_qty = 1;
+      if (o._qty0 == null) o._qty0 = o.qty; else o.qty = o._qty0;
+      const _poov = applyOrderOverride(o);
+      if (_poov) {
+        if (_poov.item != null && _poov.item !== '') o.item_name = _poov.item;
+        if (_poov.option != null) o.option_name = _poov.option;
+        if (_poov.qty != null && _poov.qty !== '') o.code_qty = _poov.qty;
+        if (_poov.qtyAbs != null && Number(_poov.qtyAbs) > 0) { o.qty = Number(_poov.qtyAbs); o.code_qty = 1; }
+      }
+      o.vendor_key = _pvk; o.unmatched = !_pvk;
+      if (_pvk) { const _gk = _pvk + '|' + o.alias; (groupedOrders[_gk] || (groupedOrders[_gk] = [])).push(o); } else unmatchedList.push(o);
+      continue;
+    }
     // 식자재코리아 주문은 판매자상품코드가 아니라 상품관리코드(dongil3 등) 체계라
     // 발주처 재감지도 전용 로직(_sikjaeVendorFromCode)을 다시 태워야 함 — 그냥 detectVendor를 쓰면
     // dongil3→우리뜰 같은 예외 규칙이 무시돼서, 주문 직접수정/코드 등록 후 재매칭될 때마다
@@ -14056,6 +14139,16 @@ function handleFileAdd(file, onDone){
         setSt(res.added>0 ? `✅ ${file.name}: 11번가 ${res.added}건 추가${dupNote}` : `⚠ ${file.name}: 추가할 새 주문이 없음 (중복 ${res.dupSkipped}건 모두 제외)`);
         loadedFileNames.push(file.name+'(+'+res.added+'건'+(res.dupSkipped>0?',중복'+res.dupSkipped+'제외':'')+')');
         renderLoadedFiles();
+        renderStep2();renderStep3();renderUnmatchedHints();renderOmPreview();
+        try { logUpload(file, fileBuf, allOrders); } catch(_){}
+        return;
+      }
+      // 거래처 간단 발주서 (추가 모드) — 샵마인 파일에 얹어서 같이 발주서로 나가게
+      const partnerHr2 = _isPartnerOrderRows(rows);
+      if (partnerHr2 !== false) {
+        const res = _addPartnerOrdersFromRows(rows, partnerHr2, file.name);
+        setSt(res.added>0 ? `✅ ${file.name}: 거래처 발주서 ${res.added}건 추가` + (res.dupSkipped>0?` (중복 ${res.dupSkipped}건 제외)`:'') : `⚠ ${file.name}: 추가할 새 주문이 없음 (중복 ${res.dupSkipped}건 모두 제외)`);
+        loadedFileNames.push(file.name+'(+'+res.added+'건)'); renderLoadedFiles();
         renderStep2();renderStep3();renderUnmatchedHints();renderOmPreview();
         try { logUpload(file, fileBuf, allOrders); } catch(_){}
         return;
