@@ -22708,13 +22708,27 @@ function _rgReportDate(paidAt){
   for (let i = 0; i < 15; i++) { if (t <= _rgEnd(d)) break; d = _rgAddDays(d, 1); }
   return (RG_FIRST_REPORT_DATE && d < RG_FIRST_REPORT_DATE) ? RG_FIRST_REPORT_DATE : d;
 }
+// 지금 보고일자에 "같이 보고"할 다른 날짜들(카드에서 여러 개 체크) — 보고일자별로 저장(사장님 요청 12/15: 날짜 2개 이상 선택)
+function rgExtraLoad(){ try { return JSON.parse(localStorage.getItem('yb_rg_extra_dates')||'{}') || {}; } catch(_) { return {}; } }
+function rgExtraDates(base){ const m = rgExtraLoad(); return Array.isArray(m[base || _rgDate()]) ? m[base || _rgDate()] : []; }
+function rgToggleExtra(d){
+  const base = _rgDate(), m = rgExtraLoad();
+  const cur = new Set(Array.isArray(m[base]) ? m[base] : []);
+  if (cur.has(d)) cur.delete(d); else cur.add(d);
+  m[base] = [...cur].sort();
+  try { localStorage.setItem('yb_rg_extra_dates', JSON.stringify(m)); } catch(_){}
+  renderRgCard(); _rgRerender();
+  if (typeof _poShowToast === 'function') _poShowToast(cur.has(d) ? `✅ ${d} 판매도 이번 보고에 같이 넣었어요` : `${d} 판매를 이번 보고에서 뺐어요`);
+}
 function rgRows(date){
   if (!_rgRecent || !Array.isArray(_rgRecent.rows)) return [];
   date = date || _rgDate();
+  // 지금 보고일자로 부를 때는 체크한 다른 날짜 판매도 같이 넣음
+  const dset = new Set([date, ...(date === _rgDate() ? rgExtraDates(date) : [])]);
   // 겹침 방지 안전장치: 같은 주문번호가 업로드한 샵마인 파일(일반 주문)에 이미 있으면 그 주문은 일반 매출로만 잡고 여기선 뺌
   // (로켓그로스 주문은 샵마인·발주 주문에 안 나오는 게 정상 — 혹시 섞여 들어와도 두 번 잡히지 않게)
   const have = new Set((Array.isArray(allOrders) ? allOrders : []).map(o => String(o.order_no||'').trim()).filter(Boolean));
-  return _rgRecent.rows.filter(r => _rgReportDate(r.paid_at) === date && !have.has(String(r.external_order_id||'').trim()));
+  return _rgRecent.rows.filter(r => dset.has(_rgReportDate(r.paid_at)) && !have.has(String(r.external_order_id||'').trim()));
 }
 function rgEnsure(date, force){ rgRecentEnsure(!!force); }
 function _rgRerender(){
@@ -22880,14 +22894,16 @@ function renderRgCard(){
     let cnt = 0, units = 0, sales = 0;
     list.forEach(r => { cnt++; units += _rgUnitsPer(r.name) * (Number(r.qty)||1); sales += _rgSalesOf(r); });
     const isCur = d === date;
+    const isExtra = !isCur && rgExtraDates(date).includes(d);
     // 이미 보고 들어간(지금 보고일자가 아닌) 날짜는 기본 접힘 — 머리 줄을 누르면 펼침/접힘(사장님 요청 12/11)
     const open = isCur || (_rgOpenDays && _rgOpenDays.has(d));
-    const head = `<div onclick="rgToggleDay('${d}')" title="눌러서 펼치기/접기" style="cursor:pointer;user-select:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:${isCur?'#ecfdf5':'var(--bg2,#f8fafc)'};border-radius:${open?'6px 6px 0 0':'6px'};border:1px solid ${isCur?'#10b981':'var(--border)'}">
+    const hl = isCur || isExtra;
+    const head = `<div onclick="rgToggleDay('${d}')" title="눌러서 펼치기/접기" style="cursor:pointer;user-select:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:${hl?'#ecfdf5':'var(--bg2,#f8fafc)'};border-radius:${open?'6px 6px 0 0':'6px'};border:1px solid ${hl?'#10b981':'var(--border)'}">
       <span style="font-size:11px;color:var(--text3);width:12px">${open?'▼':'▶'}</span>
       <b style="font-size:13px">${fmtD(d)}</b>
       <span style="font-size:12px">${cnt}건 · ${units}개 · <b>${sales.toLocaleString()}원</b></span>
       <span style="font-size:10px;color:var(--text3)">${cutLabel(d)}</span>
-      ${isCur ? `<span style="font-size:11px;color:#047857;font-weight:700">✅ 지금 보고일자 — 보고서에 포함${f.on?'':'(포함 꺼짐)'}</span>` : `<button class="btn btn-sm" style="margin-left:auto;font-size:11px" onclick="event.stopPropagation();rgUseDate('${d}')">📅 이 날짜로 보고</button>`}
+      ${isCur ? `<span style="font-size:11px;color:#047857;font-weight:700">✅ 지금 보고일자 — 보고서에 포함${f.on?'':'(포함 꺼짐)'}</span>` : `<label onclick="event.stopPropagation()" style="margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;cursor:pointer;color:${isExtra?'#047857':'var(--text2)'};padding:3px 8px;border:1px solid ${isExtra?'#10b981':'var(--border)'};border-radius:6px;background:#fff"><input type="checkbox" ${isExtra?'checked':''} onchange="rgToggleExtra('${d}')"> ${isExtra?'이번 보고에 같이 포함':'이 날짜도 같이 보고'}</label><button class="btn btn-sm" style="font-size:11px" onclick="event.stopPropagation();rgUseDate('${d}')" title="보고일자 자체를 이 날짜로 바꿈">📅 이 날짜로 보고</button>`}
     </div>`;
     const body = list.map(r => {
       const st = _rgSettleOf(r);
@@ -22902,7 +22918,13 @@ function renderRgCard(){
     return `<div style="margin-bottom:10px">${head}<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid ${isCur?'#10b981':'var(--border)'};border-top:none">${body}</table></div>`;
   }).join('');
   const curHas = !!byDate[date];
-  const note = curHas ? '' : `<p style="font-size:12px;color:var(--text3);margin:0 0 8px">지금 보고일자(${fmtD(date)})에는 로켓그로스 판매가 없어요. 다른 날짜를 보고하려면 아래 📅 버튼을 누르세요.</p>`;
+  const ex = rgExtraDates(date).filter(x => byDate[x]);
+  let note = curHas || ex.length ? '' : `<p style="font-size:12px;color:var(--text3);margin:0 0 8px">지금 보고일자(${fmtD(date)})에는 로켓그로스 판매가 없어요. 다른 날짜 판매를 넣으려면 아래 "이 날짜도 같이 보고"를 체크하세요(여러 개 가능).</p>`;
+  if (ex.length) {
+    const sel = [date, ...ex].filter(x => byDate[x]).sort().reverse();
+    let c = 0, u = 0, sv = 0; sel.forEach(x => byDate[x].forEach(r => { c++; u += _rgUnitsPer(r.name) * (Number(r.qty)||1); sv += _rgSalesOf(r); }));
+    note = `<p style="font-size:12.5px;margin:0 0 8px;padding:6px 10px;background:#ecfdf5;border:1px solid #10b981;border-radius:6px;color:#065f46"><b>이번 보고(${fmtD(date)})에 포함:</b> ${sel.map(fmtD).join(' + ')} → ${c}건 · ${u}개 · <b>${sv.toLocaleString()}원</b></p>`;
+  }
   el.innerHTML = note + blocks;
 }
 // 매출 보고서 사업자 섹션 안의 "로켓그로스 판매 내역" — 이 보고에 들어간 로켓그로스 판매를 결제일별로 나눠 보여줌
