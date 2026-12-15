@@ -344,10 +344,11 @@
       style="border:2px dashed var(--border2);border-radius:var(--radius);padding:14px 18px;text-align:center;cursor:pointer;margin-bottom:12px;transition:background .15s;color:var(--text2);font-size:13px"
       ondragover="event.preventDefault();this.style.background='var(--bg)'"
       ondragleave="this.style.background=''"
-      ondrop="event.preventDefault();this.style.background='';handleFileAdd(event.dataTransfer.files[0])"
+      ondrop="event.preventDefault();this.style.background='';_dropAddFile(event)"
       onclick="document.getElementById('fileInputAdd').click()">
       ➕ 추가 파일을 끌어다 놓거나 클릭하여 선택 (기존 주문에 합산됩니다)
     </div>
+    <div id="statusAdd" style="font-size:12.5px;margin:-6px 0 12px;font-weight:600"></div>
     <input type="file" id="fileInputAdd" accept=".xlsx,.xls" style="display:none">
     <div class="btn-row">
       <button class="btn" onclick="goStep(1)" title="1단계로 돌아가기">🏠 처음으로</button>
@@ -3481,7 +3482,16 @@ function _gmarketCouponMode(){
   return (v === 'full' || v === 'half') ? v : 'none';
 }
 function onGmarketCouponModeChange(sel){ localStorage.setItem(LS_GMARKET_COUPON_MODE, sel.value); }
-function setSt(msg,err){const el=document.getElementById('status');el.textContent=msg;el.className=err?'error':'';}
+function setSt(msg,err){const el=document.getElementById('status');el.textContent=msg;el.className=err?'error':'';
+  // 2단계(주문 확인) 화면에선 맨 위 상태줄이 안 보여서, 추가 파일 칸 바로 아래에도 같은 문구를 띄움(사장님 12/15: "아래 뜨는 문구도 없어")
+  const ea=document.getElementById('statusAdd'); if(ea){ ea.textContent=msg||''; ea.style.color=err?'#dc2626':(/^⚠/.test(String(msg||''))?'#b45309':'#059669'); }}
+// 추가 파일 칸에 끌어다 놓기 — 카카오톡 대화창에서 바로 끌어오면 브라우저에 파일이 안 넘어와서(files가 비어 있음)
+// 아무 반응이 없었음 → 그 경우 이유를 알려 줌
+function _dropAddFile(ev){
+  const fs = ev && ev.dataTransfer && ev.dataTransfer.files;
+  if (!fs || !fs.length) { setSt('⚠ 파일이 안 넘어왔어요 — 카톡 창에서 바로 끌어오면 안 들어가요. 파일을 PC에 저장한 뒤 끌어다 놓거나, 이 칸을 눌러서 선택해 주세요.', true); return; }
+  handleFileAdd(fs[0]);
+}
 
 // 당근 주문 파일 감지 — 헤더에 '주문자명' + '배송주소' + '당근 닉네임' 있으면 당근
 function _isDanggnRows(rows){
