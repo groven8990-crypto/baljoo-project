@@ -2844,8 +2844,11 @@ const ONION_MANSEONG_ROUTE = {
 };
 // 햇양파 특(최고집) 매입가 — 표에 값이 있는 것만(나머지는 최고집 단가 확인 필요)
 const ONION_TEUK_COST = { 10: 13900 };
+// 쿠팡은 선택사항 칸에 상품명("…양파 1~10kg")이 그대로 들어오는 경우가 있어서, "1~10kg" 같은 범위 표기를 지우고 읽어야 함 —
+// 예전엔 범위를 상품명에서만 지워서 선택사항의 "1~10kg"에서 10kg를 읽었고, 3kg 주문(해담별]2026 햇양파/3kg-1)이
+// 10kg로 발주돼 매입·지결이 5,800원 → 17,400원으로 잡혔음(12/14 강동기 주문)
 function _onionKg(...texts){
-  for (const t of texts) { const m = String(t||'').match(/(\d+(?:\.\d+)?)\s*kg/i); if (m) return parseFloat(m[1]); }
+  for (const t of texts) { const m = String(t||'').replace(/\d+(?:\.\d+)?\s*(?:kg)?\s*[~\-]\s*\d+(?:\.\d+)?\s*kg/ig, '').match(/(\d+(?:\.\d+)?)\s*kg/i); if (m) return parseFloat(m[1]); }
   return null;
 }
 // 만생종 햇양파 주문의 중량(선택사항/노출옵션 우선 — 상품명엔 "1~10kg"이 들어 있어서 맨 마지막)으로 발주처를 정함
@@ -9757,7 +9760,7 @@ function rematchAllOrders(){
     o.mapped_code=parsed.mappedCode||'';
     // 만생종 햇양파: 옵션(중량)별 발주처와 공급처 상품명으로 발주서 품목명을 맞춤(1·7kg은 발주처 미정 → 미매칭)
     if (/만생종/.test(String(o.product||'')) && /양파/.test(String(o.product||''))) {
-      const _on = _onionRoute(o.product, o.select_opt, o.disp_opt, o.option_name);
+      const _on = _onionRoute(o.product, o.vendor_code, o.disp_opt, o.select_opt, o.option_name);
       if (_on) { vk = _on.vendor; o.item_name = _on.item; o.option_name = _on.option; o.code_qty = 1; }
       else { vk = null; }
     }
@@ -9814,7 +9817,7 @@ function rematchAllOrders(){
     // 개별 주문 단위 직접수정 — 코드 단위 override보다 우선 적용. 같은 코드를 쓰는 다른
     // 주문에는 영향 없이 이 주문 한 건만 고칠 때 씀
     // 실비김치는 들어오는 경로(식자재코리아·쇼핑몰)마다 상품명이 제각각이라 발주서 품목명을 "실비김치 포기김치 / Nkg"로 통일
-    { const _pn = String(o.product||''); if (_pn.includes('실비') && _pn.includes('김치')) { const _kg = _pn.match(/(\d+(?:\.\d+)?)\s*kg/i) || String(o.select_opt||'').match(/(\d+(?:\.\d+)?)\s*kg/i); o.item_name = '실비김치 포기김치'; o.option_name = _kg ? _kg[1] + 'kg' : ''; } }
+    { const _pn = String(o.product||''); if (_pn.includes('실비') && _pn.includes('김치')) { /* 중량은 판매자코드(해담별]실비김치/1kg-1) → 노출옵션 → 선택사항(11번가 "중량:3kg-1개") → 상품명 순. 예전엔 상품명("…2kg 소포장")을 먼저 봐서 1kg·3kg 주문도 2kg로 발주됐음(12/14 최경희 3kg → 2kg) */ const _kgRe = /(\d+(?:\.\d+)?)\s*kg/i; const _kg = [o.vendor_code, o.disp_opt, o.select_opt].map(t => String(t||'').replace(/\d+\s*~\s*\d+\s*kg/ig,'').match(_kgRe)).find(Boolean) || _pn.match(_kgRe); o.item_name = '실비김치 포기김치'; o.option_name = _kg ? _kg[1] + 'kg' : ''; } }
     // 파일에 찍힌 원래 주문수량을 기억해뒀다가 매번 되돌린 뒤 수정값을 적용(수정을 지우면 원래 수량으로 돌아오게)
     if (o._qty0 == null) o._qty0 = o.qty; else o.qty = o._qty0;
     const oov = applyOrderOverride(o);
