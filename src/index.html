@@ -5598,13 +5598,13 @@ function renderVerifyArea(){
             : (rd.srcIdx.length > 1 ? '합배송으로 합쳐진 줄 — 합배송을 풀면 수정 가능'
             : (rd.dst_qty === null ? '이 발주처 양식엔 수량 칸이 없음' : ''));
           const qtyCell = canEditQty
-            ? `<button class="btn btn-sm" style="padding:1px 7px;font-size:10.5px;font-weight:700" onclick="verifyEditQty('${esc(r.gk)}',${rd.srcIdx[0]},${rd.dst_qty})" title="발주 수량 수정 (이 주문 한 건에만 적용돼요)">${rd.dst_qty} ✏️</button>`
+            ? `<button class="btn btn-sm" style="padding:1px 7px;font-size:10.5px;font-weight:700" onclick="verifyEditQty('${esc(r.gk)}',${rd.srcIdx[0]},${rd.dst_qty})" title="발주 수량 수정 (같은 상품·옵션 주문이 여러 건이면 전체 적용 여부를 물어봐요)">${rd.dst_qty} ✏️</button>`
             : (rd.dst_qty!==null?rd.dst_qty:'-') + (qtyWhy ? _why(qtyWhy) : '');
           const itemOptText = (rd.dst_item+' '+rd.dst_opt).trim()||'-';
           // 합배송으로 합쳐진 줄도 품목/옵션은 고칠 수 있게 — 그 줄에 들어간 주문 전부에 같이 적용
           const canEditItemMulti = rd.srcIdx.length > 1 && r.vendor !== '동일';
           const itemOptCell = canEditRow
-            ? `<button class="btn btn-sm" style="padding:1px 7px;font-size:10.5px;font-weight:700;text-align:left;white-space:normal" onclick="verifyEditItemOpt('${esc(r.gk)}',${rd.srcIdx[0]})" title="발주서 품목명·옵션 수정 (이 주문 한 건에만 적용돼요)">${escHtml(itemOptText)} ✏️</button>`
+            ? `<button class="btn btn-sm" style="padding:1px 7px;font-size:10.5px;font-weight:700;text-align:left;white-space:normal" onclick="verifyEditItemOpt('${esc(r.gk)}',${rd.srcIdx[0]})" title="발주서 품목명·옵션 수정 (같은 상품·옵션 주문이 여러 건이면 전체 적용 여부를 물어봐요)">${escHtml(itemOptText)} ✏️</button>`
             : canEditItemMulti
             ? `<button class="btn btn-sm" style="padding:1px 7px;font-size:10.5px;font-weight:700;text-align:left;white-space:normal" onclick="verifyEditItemOptMulti('${esc(r.gk)}','${rd.srcIdx.join(',')}')" title="합배송으로 합쳐진 ${rd.srcIdx.length}건에 같이 적용돼요">${escHtml(itemOptText)} ✏️</button>`
             : escHtml(itemOptText) + (r.vendor === '동일' ? _why('깐마늘은 kg 자동 계산 — 코드 관리에서 수정') : '');
@@ -5682,8 +5682,8 @@ function verifyEditQty(gk, srcIdx, curQty){
   if (!o) return;
   const baseQty = Number(o.qty) || 1;
   const input = prompt(
-    `"${o.recv_name||''} · ${o.item_name||o.product||''}"\n이 주문 한 건의 발주 수량을 몇 개로 바꿀까요? (현재 ${curQty}개)\n\n`
-    + `※ 이 주문에만 적용되고, 같은 상품코드를 쓰는 다른 주문에는 영향 없어요.`,
+    `"${o.recv_name||''} · ${o.item_name||o.product||''}"\n발주 수량을 몇 개로 바꿀까요? (현재 ${curQty}개)\n\n`
+    + `※ 같은 상품·옵션 주문이 여러 건이면 다음 단계에서 전체에 적용할지 물어봐요.`,
     curQty
   );
   if (input === null) return;
@@ -5692,6 +5692,13 @@ function verifyEditQty(gk, srcIdx, curQty){
   // 식자재코리아는 파일의 수량이 곧 발주 수량이라(코드수량 항상 1) 주문수량의 배수로만 바꿀 수 있던 예전 방식으론
   // 3개 → 2개처럼 줄이거나 나눠떨어지지 않는 수량으로 못 바꿨음 → 입력한 개수 그대로 발주 수량으로 저장
   const _orig0 = Number(o._qty0 != null ? o._qty0 : o.qty) || 1;
+  // 같은 상품코드+옵션 주문이 여러 건이면 전체에 적용할지 물어봄(예: MAC 목전지 2kg 10건) — 전체면 코드 단위로 저장
+  if (o.shop_mall !== '식자재코리아' && newQty % _orig0 === 0 && _verifyAskApplyAll(o)) {
+    _verifySaveForAll(o, { item: o.item_name || '', option: o.option_name || '', qty: Math.max(1, newQty / _orig0) });
+    rematchAllOrders();
+    renderStep3();
+    return;
+  }
   if (o.shop_mall === '식자재코리아' || newQty % _orig0 !== 0) {
     if (!_saveOrderOverride(o, { item: o.item_name || '', option: o.option_name || '', qtyAbs: newQty })) return;
   } else {
@@ -5708,16 +5715,50 @@ function verifyEditItemOpt(gk, srcIdx){
   const o = list && list[srcIdx];
   if (!o) return;
   const newItem = prompt(
-    `"${o.recv_name||''}"\n이 주문 한 건의 발주서 품목명을 무엇으로 바꿀까요?\n\n`
-    + `※ 이 주문에만 적용되고, 같은 상품코드를 쓰는 다른 주문에는 영향 없어요.`,
+    `"${o.recv_name||''}"\n발주서 품목명을 무엇으로 바꿀까요?\n\n`
+    + `※ 같은 상품·옵션 주문이 여러 건이면 다음 단계에서 전체에 적용할지 물어봐요.`,
     o.item_name || ''
   );
   if (newItem === null) return;
   const newOpt = prompt('발주서 옵션명을 무엇으로 바꿀까요? (없으면 비워두세요)', o.option_name || '');
   if (newOpt === null) return;
-  if (!_saveOrderOverride(o, { item: newItem.trim(), option: newOpt.trim(), qty: o.code_qty || 1 })) return;
+  const _patch = { item: newItem.trim(), option: newOpt.trim(), qty: o.code_qty || 1 };
+  if (_verifyAskApplyAll(o)) _verifySaveForAll(o, _patch);
+  else if (!_saveOrderOverride(o, _patch)) return;
   rematchAllOrders();
   renderStep3();
+}
+// 같은 판매자상품코드 + 같은 선택사항으로 들어온 주문들(모든 발주처 그룹) — 검토 표에서 한 건을 고칠 때
+// 나머지도 같이 바꿀지 물어보는 데 씀
+function _verifySameLineOrders(o){
+  const vc = String(o.vendor_code||'').trim(), so = String(o.select_opt||'').trim();
+  if (!vc) return [o];
+  const out = [];
+  for (const k of Object.keys(groupedOrders||{})) for (const t of (groupedOrders[k]||[])) {
+    if (String(t.vendor_code||'').trim() === vc && String(t.select_opt||'').trim() === so) out.push(t);
+  }
+  return out.length ? out : [o];
+}
+// 예전엔 검토 표에서 하나만 고쳐도 같은 상품·옵션 주문이 전부 바뀌었는데, 11/10 이후 "이 주문 한 건만"으로만
+// 바뀌어서 MAC 목전지처럼 같은 주문이 10건이면 10번 고쳐야 했음(사장님 12/15) → 2건 이상이면 범위를 물어봄
+function _verifyAskApplyAll(o){
+  if (o.shop_mall === '식자재코리아') return false;
+  const n = _verifySameLineOrders(o).length;
+  if (n < 2) return false;
+  return confirm(`같은 상품·옵션으로 들어온 주문이 ${n}건 있어요.\n(${o.vendor_code||''}${o.select_opt ? ' / ' + o.select_opt : ''})\n\n`
+    + `[확인] ${n}건 전체에 적용 (앞으로 들어오는 같은 상품·옵션 주문에도 적용)\n[취소] 이 주문 한 건만`);
+}
+// 전체 적용 = 코드+선택사항 단위 직접수정(코드 관리 → 직접 수정과 같은 저장소)으로 저장하고, 같은 주문들에 따로
+// 걸려 있던 한 건짜리 수정은 지움(한 건짜리 수정이 코드 단위보다 우선이라 남겨두면 그 주문만 안 바뀜)
+function _verifySaveForAll(o, patch){
+  const k = ovKey(o.vendor_code, o.select_opt);
+  const ovs = loadOverrides().filter(x => x.key !== k);
+  ovs.push({ key: k, item: patch.item, option: patch.option, qty: patch.qty });
+  saveOverrides(ovs);
+  const sib = _verifySameLineOrders(o);
+  const lineKeys = new Set(sib.map(t => t.order_no + '@@' + _orderLineKey(t)));
+  const nos = new Set(sib.map(t => t.order_no));
+  saveOrderOverrides(loadOrderOverrides().filter(x => !(lineKeys.has(x.orderNo + '@@' + x.line) || (!x.line && nos.has(x.orderNo)))));
 }
 // 합배송으로 한 줄에 합쳐진 주문들의 품목/옵션을 한 번에 수정 — 그 줄에 들어간 주문 전부에 같은 값 적용
 function verifyEditItemOptMulti(gk, idxCsv){
