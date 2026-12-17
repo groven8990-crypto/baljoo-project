@@ -3862,7 +3862,7 @@ function _addPartnerOrdersFromRows(rows, hr, fileName){
   const alias = /옐로우|YB|자꾸/i.test(fn) ? '자꾸가게' : '로또상회';
   const md = (fn.match(/(?:^|[^\d])(\d{4})(?:[^\d]|$)/) || [])[1] || (_localISO().slice(5,7) + _localISO().slice(8,10));
   const existing = new Set(allOrders.map(o => String(o.order_no||'').trim()));
-  let added = 0, dupSkipped = 0, n = 0;
+  let added = 0, dupSkipped = 0, n = 0, replaced = 0;
   for (let i = hr + 1; i < rows.length; i++) {
     const r = rows[i]; if (!r || r.every(c => String(c||'').trim() === '')) continue;
     const recv_name = String(r[C.rn]||'').trim(); const pn = String(r[C.pn]||'').trim();
@@ -3870,7 +3870,18 @@ function _addPartnerOrdersFromRows(rows, hr, fileName){
     n++;
     const partner = String(r[C.sl]||'').trim() || '거래처';
     const order_no = `${partner}-${md}-${n}`;
-    if (existing.has(order_no)) { dupSkipped++; continue; }
+    // 같은 날 거래처 발주서를 고쳐서 다시 넣으면(금액·옵션 수정 등) 예전에 읽은 같은 번호 주문을 새 내용으로 바꿔 끼움 —
+    // 예전엔 "중복 4건 모두 제외"로 막혀서 고친 파일이 안 들어갔음(사장님 12/17). 샵마인 등 다른 경로 주문은 안 건드림
+    if (existing.has(order_no)) {
+      const oi = allOrders.findIndex(o => String(o.order_no||'').trim() === order_no && o.b2b_partner);
+      if (oi < 0) { dupSkipped++; continue; }
+      const old = allOrders[oi];
+      allOrders.splice(oi, 1);
+      unmatchedList = (unmatchedList||[]).filter(o => o !== old);
+      for (const k of Object.keys(groupedOrders||{})) { groupedOrders[k] = groupedOrders[k].filter(o => o !== old); if (!groupedOrders[k].length) delete groupedOrders[k]; }
+      totalCount = Math.max(0, (totalCount||0) - 1);
+      replaced++;
+    }
     existing.add(order_no);
     const optCol = C.op >= 0 ? String(r[C.op]||'').trim() : '';
     const packM = pn.match(/\*\s*(\d+)\s*(팩|개|봉|세트|미|병|통)/);
@@ -3898,7 +3909,7 @@ function _addPartnerOrdersFromRows(rows, hr, fileName){
   }
   // 판매가(거래처에 받는 개당 금액)가 아직 없는 품목은 한 번 물어서 저장 → 매출 보고에 매출로 잡힘(사장님 12/15: 매출이 0으로 나옴)
   _partnerAskMissingPrices();
-  return { added, dupSkipped };
+  return { added: added - replaced, dupSkipped, replaced };
 }
 // 거래처 판매가 표: { '젊음티엔에스|순살갈치 4팩': 개당 판매가 } — 클라우드(kv)에도 저장
 function _partnerPrices(){ try { return JSON.parse(localStorage.getItem('yb_partner_prices')||'{}') || {}; } catch(_) { return {}; } }
@@ -14197,8 +14208,9 @@ function handleFileAdd(file, onDone){
       const partnerHr2 = _isPartnerOrderRows(rows);
       if (partnerHr2 !== false) {
         const res = _addPartnerOrdersFromRows(rows, partnerHr2, file.name);
-        setSt(res.added>0 ? `✅ ${file.name}: 거래처 발주서 ${res.added}건 추가` + (res.dupSkipped>0?` (중복 ${res.dupSkipped}건 제외)`:'') : `⚠ ${file.name}: 추가할 새 주문이 없음 (중복 ${res.dupSkipped}건 모두 제외)`);
-        loadedFileNames.push(file.name+'(+'+res.added+'건)'); renderLoadedFiles();
+        setSt((res.added>0 || res.replaced>0) ? `✅ ${file.name}: 거래처 발주서 ${res.added}건 추가` + (res.replaced>0?` · 같은 주문 ${res.replaced}건은 새 내용으로 바꿈`:'') + (res.dupSkipped>0?` (중복 ${res.dupSkipped}건 제외)`:'') : `⚠ ${file.name}: 추가할 새 주문이 없음 (중복 ${res.dupSkipped}건 모두 제외)`);
+        if (res.replaced) rematchAllOrders();
+        loadedFileNames.push(file.name+'(+'+res.added+'건'+(res.replaced?',교체'+res.replaced:'')+')'); renderLoadedFiles();
         renderStep2();renderStep3();renderUnmatchedHints();renderOmPreview();
         try { logUpload(file, fileBuf, allOrders); } catch(_){}
         return;
