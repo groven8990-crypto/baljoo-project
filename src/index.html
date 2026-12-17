@@ -3854,7 +3854,9 @@ function _addPartnerOrdersFromRows(rows, hr, fileName){
   const H = (rows[hr] || []).map(c => String(c||'').replace(/\s+/g,''));
   const col = (...ns) => { for (const n of ns) { const i = H.indexOf(n); if (i >= 0) return i; } return -1; };
   const C = { rn: col('성함','받는분','수령자'), rp: col('연락처','전화번호','휴대폰'), ad: col('주소'), pn: col('상품명'), op: col('옵션'),
-              qt: col('수량'), mm: col('배송요청사항','배송메모','배송메세지'), sl: col('배송처'), sc: col('배송처연락처') };
+              qt: col('수량'), mm: col('배송요청사항','배송메모','배송메세지'), sl: col('배송처'), sc: col('배송처연락처'),
+              // 선택 칸: 판매처(당근 등 — 있으면 B2B가 아니라 그 판매처 매출로), 금액(주문 1건 실제 받은 금액 — 있으면 판매가를 안 물음)
+              mall: col('판매처','플랫폼'), amt: col('금액','판매금액','결제금액','주문금액') };
   const fn = String(fileName||'');
   // 파일명에 사업자가 적혀 옴(그로븐_1215_발주서) — 옐로우브릿지면 자꾸가게, 아니면 그로븐(로또상회)
   const alias = /옐로우|YB|자꾸/i.test(fn) ? '자꾸가게' : '로또상회';
@@ -3879,14 +3881,16 @@ function _addPartnerOrdersFromRows(rows, hr, fileName){
     const vk = (typeof detectVendor === 'function' ? detectVendor('', pn, optCol) : null) || _grinchemResolveVendor(pn);
     const order = {
       vendor_code: '', vendor_opt: '', vendor_key: vk, alias, alias_raw: alias,
-      shop_mall: 'B2B-' + partner, b2b_partner: partner,  // B2B- 로 시작하면 매출 보고 B2B 매출로 따로 잡히고 판매수수료 0
+      shop_mall: (C.mall >= 0 && String(r[C.mall]||'').trim()) ? String(r[C.mall]).trim() : ('B2B-' + partner), b2b_partner: partner,  // B2B- 로 시작하면 매출 보고 B2B 매출로 따로 잡히고 판매수수료 0
+      fixed_amt: (C.amt >= 0 && parseInt(String(r[C.amt]||'').replace(/[^\d]/g,''))) ? parseInt(String(r[C.amt]).replace(/[^\d]/g,'')) : null,
       item_name: item, option_name: option, opt_mapped: false, opt_needs_check: false, mapped_code: '', unmatched: !vk,
       recv_name, recv_phone: String(r[C.rp]||'').replace(/^'/,'').trim(), zip: '', addr: String(r[C.ad]||'').trim(),
       memo: C.mm >= 0 ? String(r[C.mm]||'').trim() : '', product: pn, select_opt: optCol || pn, disp_opt: optCol || pn,
-      qty, code_qty: 1, order_no, buyer: partner, buyer_phone: '', carrier: '', order_amt: (_partnerPrice(partner, item, option) || 0) * qty, order_date: _localISO(),
+      qty, code_qty: 1, order_no, buyer: partner, buyer_phone: '', carrier: '', order_amt: 0, order_date: _localISO(),
       // 판매처 이름으로 보내야 하는 주문 — 발주서의 보내는분성명/전화번호를 배송처 값으로(식자재코리아와 같은 방식)
       ship_sender_name: partner, ship_sender_phone: C.sc >= 0 ? String(r[C.sc]||'').trim() : '',
     };
+    order.order_amt = order.fixed_amt != null ? order.fixed_amt : (_partnerPrice(partner, item, option) || 0) * qty;
     allOrders.push(order);
     if (vk) { const gk = vk + '|' + alias; (groupedOrders[gk] || (groupedOrders[gk] = [])).push(order); }
     else unmatchedList.push(order);
@@ -3906,12 +3910,12 @@ function _partnerSavePrice(key, v){
   try { _sbSaveKV('partner_prices', m).catch(()=>{}); } catch(_){}
 }
 function _partnerApplyPrices(){
-  for (const o of (allOrders||[])) if (o.b2b_partner) o.order_amt = _partnerPrice(o.b2b_partner, o._item0 != null ? o._item0 : o.item_name, o._opt0 != null ? o._opt0 : o.option_name) * (Number(o._qty0 != null ? o._qty0 : o.qty) || 1);
+  for (const o of (allOrders||[])) if (o.b2b_partner && o.fixed_amt == null) o.order_amt = _partnerPrice(o.b2b_partner, o._item0 != null ? o._item0 : o.item_name, o._opt0 != null ? o._opt0 : o.option_name) * (Number(o._qty0 != null ? o._qty0 : o.qty) || 1);
 }
 function _partnerAskMissingPrices(all){
   const seen = new Set();
   for (const o of (allOrders||[])) {
-    if (!o.b2b_partner) continue;
+    if (!o.b2b_partner || o.fixed_amt != null) continue;
     const it = o._item0 != null ? o._item0 : o.item_name, op = o._opt0 != null ? o._opt0 : o.option_name;
     const k = _partnerPriceKey(o.b2b_partner, it, op);
     if (seen.has(k)) continue; seen.add(k);
@@ -9862,7 +9866,7 @@ function rematchAllOrders(){
         if (_poov.qty != null && _poov.qty !== '') o.code_qty = _poov.qty;
         if (_poov.qtyAbs != null && Number(_poov.qtyAbs) > 0) { o.qty = Number(_poov.qtyAbs); o.code_qty = 1; }
       }
-      o.order_amt = _partnerPrice(o.b2b_partner, o._item0, o._opt0) * (Number(o._qty0) || 1);
+      o.order_amt = o.fixed_amt != null ? o.fixed_amt : _partnerPrice(o.b2b_partner, o._item0, o._opt0) * (Number(o._qty0) || 1);
       o.vendor_key = _pvk; o.unmatched = !_pvk;
       if (_pvk) { const _gk = _pvk + '|' + o.alias; (groupedOrders[_gk] || (groupedOrders[_gk] = [])).push(o); } else unmatchedList.push(o);
       continue;
@@ -14145,7 +14149,7 @@ function renderLoadedFiles(){
   if(!bar) return;
   if(!loadedFileNames.length){bar.innerHTML='';return;}
   bar.innerHTML='📁 <b>업로드된 파일:</b> '+loadedFileNames.map(n=>'<span style="background:var(--bg2);border-radius:4px;padding:2px 7px;margin:0 3px">'+escHtml(n)+'</span>').join('')
-    + ((allOrders||[]).some(o=>o.b2b_partner) ? ' <button class="btn btn-sm" style="font-size:11px;margin-left:4px" onclick="partnerEditPrices()" title="거래처 발주서(젊음티엔에스 등) 품목의 판매가 — 매출 보고에 쓰임">💲 거래처 판매가</button>' : '');
+    + ((allOrders||[]).some(o=>o.b2b_partner && o.fixed_amt == null) ? ' <button class="btn btn-sm" style="font-size:11px;margin-left:4px" onclick="partnerEditPrices()" title="거래처 발주서(젊음티엔에스 등) 품목의 판매가 — 매출 보고에 쓰임">💲 거래처 판매가</button>' : '');
 }
 function handleFileAdd(file, onDone){
   if(!file) { if(typeof onDone==='function') onDone(); return; }
@@ -20300,6 +20304,7 @@ function srFee(plat){
   // 문자·카톡·전화로 받은 주문(플랫폼 칸에 "문자주문" 등으로 적은 경우)도 직거래 — 수수료 없음
   if (/문자|카톡|카카오톡|전화|지인/.test(p)) return 0;
   if (p.includes('톡딜')) return 0.033;  // 카카오톡딜 판매수수료 3.3%
+  if (p.includes('당근')) return 0.033;  // 당근 비즈프로필 상품판매(당근페이) 결제수수료 3.3% (부가세 포함, 12/17)
   if (p.includes('네이버')) return 0.07;  // 네이버 판매수수료 약 7% (러프)
   return 0.12;
 }
