@@ -14216,6 +14216,8 @@ function handleFileAdd(file, onDone){
         if (res.replaced) rematchAllOrders();
         loadedFileNames.push(file.name+'(+'+res.added+'건'+(res.replaced?',교체'+res.replaced:'')+')'); renderLoadedFiles();
         renderStep2();renderStep3();renderUnmatchedHints();renderOmPreview();
+        // 이미 그려 둔 매출 보고·매입/순이익 화면도 바로 다시 그림 — 안 그러면 교체 전 숫자(B2B 로또상회 등)가 그대로 남아 보였음(12/18)
+        try { _rgRerender(); } catch(_){}
         try { logUpload(file, fileBuf, allOrders); } catch(_){}
         return;
       }
