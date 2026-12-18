@@ -3876,6 +3876,10 @@ function _addPartnerOrdersFromRows(rows, hr, fileName){
       const oi = allOrders.findIndex(o => String(o.order_no||'').trim() === order_no && o.b2b_partner);
       if (oi < 0) { dupSkipped++; continue; }
       const old = allOrders[oi];
+      // 금액(판매처·금액 칸)이 들어간 최종 파일을 넣은 뒤에, 자동 가져오기 폴더 등에서 금액 없는 예전 파일이 다시 들어와도
+      // 최종 내용을 덮어쓰지 않게 함(사장님 12/18: 새 파일을 넣었는데 예전 B2B 로또상회 내용이 그대로 보임)
+      const newAmt = (C.amt >= 0 && parseInt(String(r[C.amt]||'').replace(/[^\d]/g,''))) ? 1 : 0;
+      if (old.fixed_amt != null && !newAmt) { dupSkipped++; continue; }
       allOrders.splice(oi, 1);
       unmatchedList = (unmatchedList||[]).filter(o => o !== old);
       for (const k of Object.keys(groupedOrders||{})) { groupedOrders[k] = groupedOrders[k].filter(o => o !== old); if (!groupedOrders[k].length) delete groupedOrders[k]; }
