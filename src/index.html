@@ -4394,7 +4394,9 @@ function handleFile(file, onDone) {
           // 안 맞아서, 사장님이 알려준 수량별 실판매가로 고정(쿠팡 "수량" 옵션 기준: 1개 17,800원 /
           // 2개 33,800원 / 3개 48,000원 — 비례 할인이 아니라 수량별 고정가라 그대로 표 사용). 등록
           // 안 된 수량(4개 이상)이거나 자꾸가게가 아니면 원래 계산값 그대로 둠
-          if (vk === '마그네슘' && /자꾸가게/.test(_aliasRaw)) {
+          // 고정가는 쿠팡 판매가 기준이라 쿠팡 주문에만 — 11번가 등은 파일 금액(총주문 − 할인 = 실결제)이 맞음
+          // (12/21 11번가 '120정 1개-4개' 주문: 실결제 50,420원인데 17,800원/71,200원으로 잘못 잡혔음, 사장님 12/22)
+          if (vk === '마그네슘' && /자꾸가게/.test(_aliasRaw) && /쿠팡/.test(_aliasRaw + ' ' + _smRaw)) {
             const _mgOptN = (String(parsed.optionName||'').match(/(\d+)\s*개\s*$/)||[])[1];
             const _mgN = _mgOptN ? parseInt(_mgOptN) : ((parseInt(r[C.qt])||1) * (parsed.codeQty||1));
             const _mgTier = {1:17800, 2:33800, 3:48000}[_mgN];
@@ -14299,7 +14301,9 @@ function handleFileAdd(file, onDone){
           // 안 맞아서, 사장님이 알려준 수량별 실판매가로 고정(쿠팡 "수량" 옵션 기준: 1개 17,800원 /
           // 2개 33,800원 / 3개 48,000원 — 비례 할인이 아니라 수량별 고정가라 그대로 표 사용). 등록
           // 안 된 수량(4개 이상)이거나 자꾸가게가 아니면 원래 계산값 그대로 둠
-          if (vk === '마그네슘' && /자꾸가게/.test(_aliasRaw)) {
+          // 고정가는 쿠팡 판매가 기준이라 쿠팡 주문에만 — 11번가 등은 파일 금액(총주문 − 할인 = 실결제)이 맞음
+          // (12/21 11번가 '120정 1개-4개' 주문: 실결제 50,420원인데 17,800원/71,200원으로 잘못 잡혔음, 사장님 12/22)
+          if (vk === '마그네슘' && /자꾸가게/.test(_aliasRaw) && /쿠팡/.test(_aliasRaw + ' ' + _smRaw)) {
             const _mgOptN = (String(parsed.optionName||'').match(/(\d+)\s*개\s*$/)||[])[1];
             const _mgN = _mgOptN ? parseInt(_mgOptN) : ((parseInt(r[C.qt])||1) * (parsed.codeQty||1));
             const _mgTier = {1:17800, 2:33800, 3:48000}[_mgN];
