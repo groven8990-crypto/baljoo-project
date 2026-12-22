@@ -4398,7 +4398,10 @@ function handleFile(file, onDone) {
             const _mgOptN = (String(parsed.optionName||'').match(/(\d+)\s*개\s*$/)||[])[1];
             const _mgN = _mgOptN ? parseInt(_mgOptN) : ((parseInt(r[C.qt])||1) * (parsed.codeQty||1));
             const _mgTier = {1:17800, 2:33800, 3:48000}[_mgN];
-            if (_mgTier != null) order_amt = _mgTier;
+            // 옵션이 "1개"인데 주문수량이 4인 주문(1개짜리 4묶음)은 고정가 × 주문수량 — 예전엔 옵션 개수만 봐서
+            // 4개 산 주문도 1개 값(17,800원)으로 잡혔음(사장님 12/22). 옵션에 개수가 없으면 _mgN이 이미 전체 개수라 곱하지 않음
+            const _mgQty = _mgOptN ? (parseInt(r[C.qt]) || 1) : 1;
+            if (_mgTier != null) order_amt = _mgTier * _mgQty;
           }
           // 목전지(MAC컴퍼니, 자꾸가게)도 같은 이유로 쿠팡에 등록된 실제 판매가(중량 옵션별)를
           // 고정 매출로 사용. kg은 옵션명/선택사항/노출옵션명/상품명 순으로 찾음(동일(깐마늘)
@@ -14300,7 +14303,10 @@ function handleFileAdd(file, onDone){
             const _mgOptN = (String(parsed.optionName||'').match(/(\d+)\s*개\s*$/)||[])[1];
             const _mgN = _mgOptN ? parseInt(_mgOptN) : ((parseInt(r[C.qt])||1) * (parsed.codeQty||1));
             const _mgTier = {1:17800, 2:33800, 3:48000}[_mgN];
-            if (_mgTier != null) order_amt = _mgTier;
+            // 옵션이 "1개"인데 주문수량이 4인 주문(1개짜리 4묶음)은 고정가 × 주문수량 — 예전엔 옵션 개수만 봐서
+            // 4개 산 주문도 1개 값(17,800원)으로 잡혔음(사장님 12/22). 옵션에 개수가 없으면 _mgN이 이미 전체 개수라 곱하지 않음
+            const _mgQty = _mgOptN ? (parseInt(r[C.qt]) || 1) : 1;
+            if (_mgTier != null) order_amt = _mgTier * _mgQty;
           }
           // 목전지(MAC컴퍼니, 자꾸가게)도 같은 이유로 쿠팡에 등록된 실제 판매가(중량 옵션별)를
           // 고정 매출로 사용. kg은 옵션명/선택사항/노출옵션명/상품명 순으로 찾음(동일(깐마늘)
