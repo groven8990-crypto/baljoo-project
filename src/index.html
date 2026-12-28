@@ -2857,6 +2857,14 @@ function _onionRoute(productText, ...optTexts){
   const kg = _onionKg(...optTexts) ?? _onionKg(String(productText||'').replace(/\d+\s*~\s*\d+\s*kg/ig, ''));
   return (kg != null && ONION_MANSEONG_ROUTE[kg]) ? { kg, ...ONION_MANSEONG_ROUTE[kg] } : null;
 }
+// 실비김치 중량(kg) — 코드(silbi_1kg, 실비김치/1키로-1)·상품명(… 1kg)에서 찾음. 못 찾으면 null
+function _silbiKg(code, pn){
+  for (const t of [code, pn]) {
+    const m = String(t||'').match(/(\d+(?:\.\d+)?)\s*(?:kg|키로|킬로)/i);
+    if (m) return parseFloat(m[1]);
+  }
+  return null;
+}
 function detectVendor(vc, productName, selectOpt) {
   const c = String(vc||'').trim();
   const pn = String(productName||'').toLowerCase();
@@ -2866,7 +2874,8 @@ function detectVendor(vc, productName, selectOpt) {
   if (pn.includes('꿀스틱') || c.includes('꿀스틱')) return '숲속양봉원';
   // 실비김치(전남 무안 매운 실비 포기김치)는 비셀러(발주 사이트) → 해담별 발주로 변경(사장님 요청, 11/23)
   // 단, 판매자코드에 발주처를 직접 적은 경우(늘푸른]실비김치/3키로-1)는 그 발주처로 — 사이트마다 파는 중량이 달라서 나눠 발주함(사장님 12/28)
-  if ((pn.includes('실비') && pn.includes('김치')) || (c.includes('실비') && c.includes('김치'))) return /^늘푸른/.test(c) ? '늘푸른우리' : '해담별';
+  // 1kg은 어디로 들어와도 해담별(사장님 12/28)
+  if ((pn.includes('실비') && pn.includes('김치')) || (c.includes('실비') && c.includes('김치'))) return (/^늘푸른/.test(c) && _silbiKg(c, pn) !== 1) ? '늘푸른우리' : '해담별';
   // 완도 활전복은 해담별 발주(사장님 요청, 11/27) — 예전에 늘푸른우리로 잘못 등록돼 있었음
   if (pn.includes('전복') || c.includes('전복')) return '해담별';
   // 2026 만생종 햇양파는 옵션(중량)마다 발주처가 다름 — 양파 옵션별 발주처·마진표(12/04) 기준.
@@ -3727,7 +3736,8 @@ function _sikjaeVendorFromCode(code, pn){
   // ppt_* = 참맛더드림 현미 스낵(오곡·녹차·카무트·한입 등) — 코드 등록이 없어도 항상 참맛더드림(사장님 확인: 참맛 상품은 옐로우브릿지 판매)
   if (c.startsWith('ppt')) return '참맛더드림';
   // 식자재코리아로 들어온 실비김치는 해담별이 아니라 늘푸른우리로 발주(사장님 요청, 11/26) — 쇼핑몰 실비김치는 그대로 해담별
-  { const p = String(pn||''); if (p.includes('실비') && p.includes('김치')) return '늘푸른우리'; }
+  // 단, 1kg은 식자재코리아로 들어와도 해담별(사장님 12/28: "1키로는 다 해담별, 3키로는 늘푸른")
+  { const p = String(pn||''); if (p.includes('실비') && p.includes('김치')) return _silbiKg(code, p) === 1 ? '해담별' : '늘푸른우리'; }
   return (typeof detectVendor === 'function') ? detectVendor(code, pn) : null;
 }
 function _addSikjaeOrdersFromRows(rows, hr){
