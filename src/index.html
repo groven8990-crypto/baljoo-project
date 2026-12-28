@@ -2865,7 +2865,8 @@ function detectVendor(vc, productName, selectOpt) {
   // 꿀스틱 선물세트는 판매자상품코드가 "해담별]..."로 들어와도 실제로는 숲속양봉원에 발주함(사장님 확인)
   if (pn.includes('꿀스틱') || c.includes('꿀스틱')) return '숲속양봉원';
   // 실비김치(전남 무안 매운 실비 포기김치)는 비셀러(발주 사이트) → 해담별 발주로 변경(사장님 요청, 11/23)
-  if ((pn.includes('실비') && pn.includes('김치')) || (c.includes('실비') && c.includes('김치'))) return '해담별';
+  // 단, 판매자코드에 발주처를 직접 적은 경우(늘푸른]실비김치/3키로-1)는 그 발주처로 — 사이트마다 파는 중량이 달라서 나눠 발주함(사장님 12/28)
+  if ((pn.includes('실비') && pn.includes('김치')) || (c.includes('실비') && c.includes('김치'))) return /^늘푸른/.test(c) ? '늘푸른우리' : '해담별';
   // 완도 활전복은 해담별 발주(사장님 요청, 11/27) — 예전에 늘푸른우리로 잘못 등록돼 있었음
   if (pn.includes('전복') || c.includes('전복')) return '해담별';
   // 2026 만생종 햇양파는 옵션(중량)마다 발주처가 다름 — 양파 옵션별 발주처·마진표(12/04) 기준.
@@ -3082,6 +3083,11 @@ function _parsePartsRaw(vc, voc, productName, selectOpt, displayOpt) {
         }
         ilbiQty = extractCodeQty(cleanedOpt);
         ilbiOpt = stripCodeQty(cleanedOpt);
+      } else if (/^\d*P\+?(-\d+)?$/i.test(ilbiItem)) {
+        // 품목 없이 사이즈만 적은 코드(수기 주문 "일비]3P-1") — 일비의 P 사이즈는 박대(사장님 12/28)
+        ilbiQty = extractCodeQty(ilbiItem);
+        ilbiOpt = stripCodeQty(ilbiItem).toUpperCase();
+        ilbiItem = '박대';
       }
       // 옵션 없으면 voc(판매자옵션코드) > 선택사항(S) > 노출옵션명(T) 순으로 폴백
       // 지마켓/옥션: vc=일비]박대/ (슬래시뒤 빈값) + voc=3P-2 → cleanDash(voc)=3P, 수량도 voc에서 추출
@@ -3845,27 +3851,34 @@ function _addSikjaeOrdersFromRows(rows, hr){
 function _isPartnerOrderRows(rows){
   if (!Array.isArray(rows) || !rows.length) return false;
   for (let i = 0; i < Math.min(5, rows.length); i++) {
-    const h = (rows[i] || []).map(c => String(c||'').replace(/\s+/g,''));
+    const h = (rows[i] || []).map(c => String(c||'').replace(/\s+/g,'').replace(/\(.*?\)/g,''));
     if (h.includes('성함') && h.includes('주소') && h.includes('상품명') && h.includes('수량') && h.includes('배송처')) return i;
+    // 수기 주문 양식(받는분성명·받는분주소·판매자상품코드·수량·보내는분성명) — 판매자코드로 발주처·품목을 정함(12/28)
+    if (h.includes('받는분성명') && h.includes('받는분주소') && h.includes('판매자상품코드') && h.includes('수량') && !h.includes('별칭')) return i;
   }
   return false;
 }
 function _addPartnerOrdersFromRows(rows, hr, fileName){
-  const H = (rows[hr] || []).map(c => String(c||'').replace(/\s+/g,''));
+  const H = (rows[hr] || []).map(c => String(c||'').replace(/\s+/g,'').replace(/\(.*?\)/g,''));
   const col = (...ns) => { for (const n of ns) { const i = H.indexOf(n); if (i >= 0) return i; } return -1; };
-  const C = { rn: col('성함','받는분','수령자'), rp: col('연락처','전화번호','휴대폰'), ad: col('주소'), pn: col('상품명'), op: col('옵션'),
-              qt: col('수량'), mm: col('배송요청사항','배송메모','배송메세지'), sl: col('배송처'), sc: col('배송처연락처'),
+  const C = { rn: col('성함','받는분성명','받는분','수령자'), rp: col('연락처','받는분전화번호','전화번호','휴대폰'), ad: col('주소','받는분주소'), pn: col('상품명','품목명'), op: col('옵션'),
+              zp: col('받는분우편번호','우편번호'), vc: col('판매자상품코드'),
+              qt: col('수량'), mm: col('배송요청사항','배송메모','배송메세지'), sl: col('배송처','보내는분성명'), sc: col('배송처연락처','보내는분전화번호'),
               // 선택 칸: 판매처(당근 등 — 있으면 B2B가 아니라 그 판매처 매출로), 금액(주문 1건 실제 받은 금액 — 있으면 판매가를 안 물음)
               mall: col('판매처','플랫폼'), amt: col('금액','판매금액','결제금액','주문금액') };
   const fn = String(fileName||'');
   // 파일명에 사업자가 적혀 옴(그로븐_1215_발주서) — 옐로우브릿지면 자꾸가게, 아니면 그로븐(로또상회)
-  const alias = /옐로우|YB|자꾸/i.test(fn) ? '자꾸가게' : '로또상회';
+  const _sender0 = C.sl >= 0 ? String((rows[hr+1]||[])[C.sl]||'') : '';
+  const alias = (/옐로우|YB|자꾸/i.test(fn) || /자꾸가게|옐로우/.test(_sender0)) ? '자꾸가게' : '로또상회';
   const md = (fn.match(/(?:^|[^\d])(\d{4})(?:[^\d]|$)/) || [])[1] || (_localISO().slice(5,7) + _localISO().slice(8,10));
   const existing = new Set(allOrders.map(o => String(o.order_no||'').trim()));
   let added = 0, dupSkipped = 0, n = 0, replaced = 0;
   for (let i = hr + 1; i < rows.length; i++) {
     const r = rows[i]; if (!r || r.every(c => String(c||'').trim() === '')) continue;
-    const recv_name = String(r[C.rn]||'').trim(); const pn = String(r[C.pn]||'').trim();
+    const recv_name = String(r[C.rn]||'').trim();
+    // 판매자코드가 있으면 코드 그대로 매칭(키로·킬로 → kg) — 상품명 칸이 없으면 코드를 상품명 대신 씀
+    const vcode = C.vc >= 0 ? String(r[C.vc]||'').trim().replace(/(\d)\s*(키로|킬로)/g, '$1kg') : '';
+    const pn = String(r[C.pn]||'').trim() || vcode;
     if (!recv_name || !pn) continue;
     n++;
     const partner = String(r[C.sl]||'').trim() || '거래처';
@@ -3893,15 +3906,22 @@ function _addPartnerOrdersFromRows(rows, hr, fileName){
     let item = pn.replace(/\[[^\]]*\]/g,'').replace(/\*\s*\d+\s*(팩|개|봉|세트|미|병|통)/,'').replace(/\S*!!/g,'').replace(/\s+/g,' ').trim();
     let option = optCol || (packM ? packM[1] + packM[2] : '');
     if (/순살\s*갈치/.test(pn)) item = '순살갈치';
-    const vk = (typeof detectVendor === 'function' ? detectVendor('', pn, optCol) : null) || _grinchemResolveVendor(pn);
+    let codeQty = 1;
+    if (vcode && typeof parseParts === 'function') {
+      const _pp = parseParts(vcode, '', pn, optCol, optCol);
+      if (_pp && _pp.itemName) { item = _pp.itemName; option = optCol || _pp.optionName || ''; codeQty = Number(_pp.codeQty) || 1; }
+    }
+    // 실비김치는 발주서 품목명을 "실비김치 포기김치 / Nkg"로 통일(쇼핑몰 주문과 같은 규칙)
+    if (/실비/.test(pn) && /김치/.test(pn)) { const _kg = pn.match(/(\d+(?:\.\d+)?)\s*kg/i); item = '실비김치 포기김치'; option = _kg ? _kg[1] + 'kg' : option; codeQty = 1; }
+    const vk = (typeof detectVendor === 'function' ? detectVendor(vcode, pn, optCol) : null) || _grinchemResolveVendor(pn);
     const order = {
-      vendor_code: '', vendor_opt: '', vendor_key: vk, alias, alias_raw: alias,
+      vendor_code: vcode, vendor_opt: '', vendor_key: vk, alias, alias_raw: alias, _cq0: codeQty,
       shop_mall: (C.mall >= 0 && String(r[C.mall]||'').trim()) ? String(r[C.mall]).trim() : ('B2B-' + partner), b2b_partner: partner,  // B2B- 로 시작하면 매출 보고 B2B 매출로 따로 잡히고 판매수수료 0
       fixed_amt: (C.amt >= 0 && parseInt(String(r[C.amt]||'').replace(/[^\d]/g,''))) ? parseInt(String(r[C.amt]).replace(/[^\d]/g,'')) : null,
       item_name: item, option_name: option, opt_mapped: false, opt_needs_check: false, mapped_code: '', unmatched: !vk,
-      recv_name, recv_phone: String(r[C.rp]||'').replace(/^'/,'').trim(), zip: '', addr: String(r[C.ad]||'').trim(),
+      recv_name, recv_phone: String(r[C.rp]||'').replace(/^'/,'').trim(), zip: C.zp >= 0 ? String(r[C.zp]||'').trim().replace(/^\d+$/, z => z.padStart(5,'0')) : '', addr: String(r[C.ad]||'').trim(),
       memo: C.mm >= 0 ? String(r[C.mm]||'').trim() : '', product: pn, select_opt: optCol || pn, disp_opt: optCol || pn,
-      qty, code_qty: 1, order_no, buyer: partner, buyer_phone: '', carrier: '', order_amt: 0, order_date: _localISO(),
+      qty, code_qty: codeQty, order_no, buyer: partner, buyer_phone: '', carrier: '', order_amt: 0, order_date: _localISO(),
       // 판매처 이름으로 보내야 하는 주문 — 발주서의 보내는분성명/전화번호를 배송처 값으로(식자재코리아와 같은 방식)
       ship_sender_name: partner, ship_sender_phone: C.sc >= 0 ? String(r[C.sc]||'').trim() : '',
     };
@@ -9875,9 +9895,9 @@ function rematchAllOrders(){
     // 거래처 간단 발주서(_addPartnerOrdersFromRows) 주문 — 판매자상품코드가 없어서 일반 재매칭(detectVendor+parseParts)을
     // 태우면 발주처·품목명이 날아감 → 상품명 키워드로 발주처만 다시 정하고, 품목·옵션은 읽을 때 값 유지(한 건 수정은 반영)
     if (o.b2b_partner) {
-      const _pvk = detectVendor('', o.product, o.select_opt) || _grinchemResolveVendor(o.product);
+      const _pvk = detectVendor(o.vendor_code || '', o.product, o.select_opt) || _grinchemResolveVendor(o.product);
       if (o._item0 == null) { o._item0 = o.item_name; o._opt0 = o.option_name; }
-      o.item_name = o._item0; o.option_name = o._opt0; o.code_qty = 1;
+      o.item_name = o._item0; o.option_name = o._opt0; o.code_qty = Number(o._cq0) || 1;
       if (o._qty0 == null) o._qty0 = o.qty; else o.qty = o._qty0;
       const _poov = applyOrderOverride(o);
       if (_poov) {
