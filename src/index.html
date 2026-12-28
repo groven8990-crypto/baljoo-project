@@ -11270,6 +11270,10 @@ function _invRestoreFromUploadHistory(){
       const ws = wb.Sheets[wb.SheetNames[0]];
       const head = XLSX.utils.sheet_to_json(ws, {header:1, defval:''}).slice(0,5);
       if (!head.some(r => Array.isArray(r) && r.indexOf('판매자상품코드') >= 0)) continue;
+      // 수기 주문 파일(받는분성명·판매자상품코드 — 거래처 발주서 양식)도 판매자상품코드 칸이 있어서, 새로고침하면
+      // 샵마인 주문파일 대신 가장 최근에 올린 수기 3건 파일이 송장 탭 주문으로 잡혀 나머지 주문이 다 빠졌음(사장님 12/28)
+      // → 거래처/수기 양식은 건너뛰고 샵마인 파일을 찾음
+      if (typeof _isPartnerOrderRows === 'function' && _isPartnerOrderRows(head) !== false) continue;
       invOrderWb = wb;
       invOrderData = XLSX.utils.sheet_to_json(ws, {defval:'', blankrows:true});
       invOrderFileName = h.fileName || '샵마인 주문파일';
@@ -12248,6 +12252,7 @@ async function invDownload() {
 
     // 원본 sheet의 데이터 행 수
     const origRowCount = range.e.r - hdrR;
+    let _noCodeSkipped = 0;
 
     // 각 행 직접 수정 — 원본 셀 값(주문번호·주문고유코드 등) 그대로 보존
     const deleteRows = [];
@@ -12283,8 +12288,13 @@ async function invDownload() {
       for (let c = hdrC; c <= range.e.c; c++) {
         const cell = ws[XLSX.utils.encode_cell({r: hdrR, c})]; hdrs.push(cell ? String(cell.v || '') : '');
       }
+      // 샵마인 파일(주문고유코드 칸 있음)에 수기 주문 파일을 추가로 올린 경우, 수기 주문은 주문고유코드가 없어서
+      // 샵마인 발송정보 일괄등록에서 "[주문고유코드]가 빈칸" 오류가 남 → 완성 파일에서는 뺌(송장은 미리보기에서 확인)
+      const _ocHdr = hdrs.find(h => /주문고유코드/.test(String(h).replace(/\s/g,'')));
       const extra = invResultData.slice(origRowCount).filter(row => {
-        const v = row[trackCol]; return v !== undefined && v !== null && String(v).trim() !== '';
+        const v = row[trackCol]; if (!(v !== undefined && v !== null && String(v).trim() !== '')) return false;
+        if (_ocHdr && !String(row[_ocHdr]||'').trim()) { _noCodeSkipped++; return false; }
+        return true;
       });
       if (extra.length) {
         XLSX.utils.sheet_add_json(ws, extra, {skipHeader: true, header: hdrs, origin: {r: range.e.r + 1, c: hdrC}});
@@ -12323,7 +12333,7 @@ async function invDownload() {
       XLSX.writeFile(wbCopy, fname);
       savedMsg = '✅ 다운로드 완료: ' + fname;
     }
-    if (statusEl) statusEl.textContent = savedMsg + ' (매칭 ' + matchedCnt + '건' + (unmatchedCnt > 0 ? ', 미매칭 ' + unmatchedCnt + '건 제외' : '') + ')';
+    if (statusEl) statusEl.textContent = savedMsg + ' (매칭 ' + matchedCnt + '건' + (unmatchedCnt > 0 ? ', 미매칭 ' + unmatchedCnt + '건 제외' : '') + (_noCodeSkipped > 0 ? ', 샵마인에 없는 수기 주문 ' + _noCodeSkipped + '건 제외' : '') + ')';
 
     // 다운로드 완료 후 운송장 회신파일 업로드 목록은 초기화 — 주문 파일(invOrderData)은 그대로 둬서
     // 다음에 도착하는 회신파일을 이어서 같은 주문에 매칭할 수 있게 함
