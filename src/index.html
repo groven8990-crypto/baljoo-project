@@ -3386,6 +3386,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   _sbLoadKV('coupon_price').then(remote=>{
     if(Array.isArray(remote)) localStorage.setItem('yb_coupon_price', JSON.stringify(remote));
   }).catch(()=>{});
+  _sbLoadKV('b2b_names').then(remote=>{
+    if(remote && typeof remote==='object' && !Array.isArray(remote)) localStorage.setItem('yb_b2b_names', JSON.stringify(Object.assign({}, remote, JSON.parse(localStorage.getItem('yb_b2b_names')||'{}'))));
+  }).catch(()=>{});
   _sbLoadKV('partner_prices').then(remote=>{
     if(remote && typeof remote==='object' && !Array.isArray(remote)) localStorage.setItem('yb_partner_prices', JSON.stringify(Object.assign({}, remote, JSON.parse(localStorage.getItem('yb_partner_prices')||'{}'))));
   }).catch(()=>{});
@@ -20924,7 +20927,27 @@ function _srIsManualB2B(o){ const sm = String((o&&o.shop_mall)||''); return /^B2
 // 내부 데이터(shop_mall/order_no/매입단가 키/B2B 발주처 매핑)는 전부 '그린켐'을 그대로 쓰지만
 // (Gmail 자동첨부 매칭·매입단가 연동이 걸려있어 바꾸면 깨짐), 화면에 보여줄 때만 이 함수를 거쳐
 // "또또컴퍼니"로 바꿔서 표시함 — 실제 거래처명이 그린켐이 아니라 또또컴퍼니라서 이름만 정정.
-function _b2bDisplayName(name){ return String(name||'').replace(/그린켐/g, '또또컴퍼니'); }
+// 사장님이 매출 보고 B2B 표에서 ✏️로 바꾼 거래처 이름(원래 이름 → 보일 이름). 주문 데이터는 안 바꾸고 보여줄 때만 바꿈
+// (매입단가 저장 키·발주처 매핑이 원래 이름으로 걸려 있어서). 기기 간 공유는 kv 'b2b_names'
+function _b2bNameMap(){ try { return JSON.parse(localStorage.getItem('yb_b2b_names')||'{}') || {}; } catch(_) { return {}; } }
+function _b2bDisplayName(name){
+  const raw = String(name||'').trim();
+  const m = _b2bNameMap();
+  if (m[raw]) return m[raw];
+  return raw.replace(/그린켐/g, '또또컴퍼니');
+}
+function srRenameB2B(raw){
+  raw = String(raw||'').trim(); if (!raw) return;
+  const cur = _b2bDisplayName(raw);
+  const v = prompt(`B2B 거래처 이름을 바꿔요 (매출 보고에 보일 이름)\n원래 이름: ${raw}\n\n비워 두면 원래 이름으로 돌아가요.`, cur);
+  if (v === null) return;
+  const t = v.trim();
+  const m = _b2bNameMap();
+  if (!t || t === raw) delete m[raw]; else m[raw] = t;
+  try { localStorage.setItem('yb_b2b_names', JSON.stringify(m)); } catch(_){}
+  try { _sbSaveKV('b2b_names', m).catch(()=>{}); } catch(_){}
+  if (typeof _rgRerender === 'function') _rgRerender();
+}
 function srAggregate(orders){
   const platMap={},prodMap={};let totalSales=0;
   // B2B(문자주문 등)로 등록된 주문 — 일반 플랫폼/제품 표에서 빼고 별도 집계 (디네트처럼 구분 표시)
@@ -21132,7 +21155,14 @@ function srBrandSection(title, color, agg, opts){
 // B2B(문자주문 등으로 등록된) 매출 — 일반 플랫폼 표와 분리해서 거래처별로 표시, 순마진(매출-매입)도 같이 보여줌
 function srB2BDetailHtml(agg){
   const map = agg.b2bMap || {};
-  const entries = Object.entries(map).sort((a,b)=>b[1].sales-a[1].sales);
+  // 이름을 같은 이름으로 바꿔 둔 거래처는 한 줄로 합침
+  const grouped = {};
+  for (const [raw, v] of Object.entries(map)) {
+    const dn = _b2bDisplayName(raw);
+    const g = grouped[dn] || (grouped[dn] = {count:0, sales:0, purchase:0, raws:[]});
+    g.count += v.count; g.sales += v.sales; g.purchase += (v.purchase||0); g.raws.push(raw);
+  }
+  const entries = Object.entries(grouped).sort((a,b)=>b[1].sales-a[1].sales);
   if (entries.length === 0) return '';
   const HEAD_BG='#F1F5F9', HEAD_FG='#334155';
   const total = entries.reduce((s,[,v])=>({count:s.count+v.count, sales:s.sales+v.sales, purchase:s.purchase+(v.purchase||0)}), {count:0,sales:0,purchase:0});
@@ -21141,7 +21171,7 @@ function srB2BDetailHtml(agg){
     const margin = v.sales - purchase;
     return `
     <tr style="background:${i%2===0?'#FFF7ED':'#FFEFDC'}">
-      <td style="padding:8px 14px;border-bottom:1px solid #F5DEC0;color:#7B4B00">${escHtml(_b2bDisplayName(name))}</td>
+      <td style="padding:8px 14px;border-bottom:1px solid #F5DEC0;color:#7B4B00">${escHtml(name)}${v.raws.map(r => ` <button type="button" class="sr-b2b-rename" data-html2canvas-ignore="true" data-b2b="${escHtml(r)}" onclick="srRenameB2B(this.dataset.b2b)" title="이름 바꾸기${v.raws.length>1?' (원래 이름: '+escHtml(r)+')':''}" style="border:none;background:none;cursor:pointer;padding:0 2px;font-size:11px">✏️</button>`).join('')}</td>
       <td style="padding:8px 14px;text-align:right;border-bottom:1px solid #F5DEC0;color:#7B4B00">${v.count.toLocaleString()}건</td>
       <td style="padding:8px 14px;text-align:right;border-bottom:1px solid #F5DEC0;color:#7B4B00">${v.sales.toLocaleString()}원</td>
       <td style="padding:8px 14px;text-align:right;border-bottom:1px solid #F5DEC0;color:${margin<0?'#DC2626':'#166534'};font-weight:600">${margin.toLocaleString()}원</td>
@@ -23095,7 +23125,7 @@ function srMagnesiumReviewEntrySection(co, realInfo, agg){
   const reportDate = document.getElementById('srReportDate')?.value || _localISO();
   const dm = String(reportDate).match(/(\d{4})-(\d{2})-(\d{2})/);
   const dateLabel = dm ? `${parseInt(dm[2],10)}월 ${parseInt(dm[3],10)}일` : escHtml(reportDate);
-  const b2bWho = Object.keys(b2b.names).map(n => (typeof _b2bDisplayName === 'function' ? _b2bDisplayName(n) : n)).join(', ');
+  const b2bWho = [...new Set(Object.keys(b2b.names).map(n => (typeof _b2bDisplayName === 'function' ? _b2bDisplayName(n) : n)))].join(', ');
   const rows = [
     { label: '판매자배송', sub: '쇼핑몰 주문 · 우리가 발주', c: seller.count, a: seller.sales, color: '#1E40AF', w: 400 },
     { label: '로켓그로스', sub: '쿠팡 창고 출고', c: rg.count, a: rg.sales, color: '#6B21A8', w: 400 },
