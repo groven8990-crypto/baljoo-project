@@ -11153,10 +11153,32 @@ function invDropOrderAdd(e) {
   e.currentTarget.style.background='';
   if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) invLoadOrderAdd(e.dataTransfer.files);
 }
+// 송장 탭 주문파일이 수기/거래처 양식(받는분성명·판매자상품코드 — 샵마인 주문고유코드 없음)인지
+function _invIsPartnerWb(wb){
+  try {
+    const head = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, defval:''}).slice(0,5);
+    return typeof _isPartnerOrderRows === 'function' && _isPartnerOrderRows(head) !== false;
+  } catch(_) { return false; }
+}
 async function invLoadOrderAdd(files) {
   if (!files || !files.length) return;
-  const list = [...files];
+  let list = [...files];
   const infoEl = document.getElementById('invOrderInfo');
+  // 지금 송장 탭 주문이 수기 파일(3건 등)뿐인데 샵마인 주문파일을 올리면 — 그대로 "추가"하면 수기 파일 양식 위에
+  // 샵마인 주문이 붙어서 주문고유코드가 빠짐 → 샵마인 파일을 새 기준으로 삼음(수기 주문은 샵마인 등록이 안 돼서 뺌)
+  // (사장님 12/28: 저장공간이 차서 새로고침 후 송장 탭에 수기 3건만 남고 나머지 주문이 안 보임)
+  try {
+    const metas = await Promise.all(list.map(async f => ({f, partner: _invIsPartnerWb(_xlsxReadAuto(await _invReadFile(f)))})));
+    const hasShop = metas.some(m => !m.partner);
+    if (hasShop) {
+      list = metas.filter(m => !m.partner).map(m => m.f).concat(metas.filter(m => m.partner).map(m => m.f));
+      if (invOrderData && invOrderWb && _invIsPartnerWb(invOrderWb)) {
+        invOrderData = null; invOrderWb = null; invOrderFileName = ''; invOrderLoadedAt = null;
+        // 수기 파일은 다시 붙이지 않음(완성 파일에서도 어차피 빠짐)
+        list = list.filter(f => !metas.find(m => m.f === f).partner);
+      }
+    }
+  } catch(_){}
   // 첫 파일이 없으면 첫 번째를 메인(영속화)으로 처리
   if (!invOrderData) {
     const file = list.shift();
@@ -11176,7 +11198,10 @@ async function invLoadOrderAdd(files) {
         localStorage.setItem('invOrderSavedAt', sa);
         localStorage.removeItem('invOrderAppended');
         invOrderLoadedAt = sa;
-      } catch(_){}
+      } catch(_){
+        // 저장공간이 차서 저장 실패 — 예전 저장본(수기 3건 등)이 남아 있으면 새로고침 때 그게 다시 잡히니 지움
+        ['invOrderB64','invOrderName','invOrderSavedAt','invOrderAppended'].forEach(k => { try { localStorage.removeItem(k); } catch(_){} });
+      }
     } catch(err) {
       if (infoEl) infoEl.innerHTML = '<span style="color:var(--danger)">❌ 파일 읽기 실패: ' + escHtml(err.message) + '</span>';
       return;
@@ -11304,7 +11329,19 @@ function invRestoreOrder() {
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    invOrderWb = XLSX.read(bytes.buffer, {type:'array'});
+    const _wb0 = XLSX.read(bytes.buffer, {type:'array'});
+    // 저장본이 수기/거래처 양식 파일(3건 등)이면 — 샵마인 주문파일 저장이 공간 부족으로 실패한 뒤 송장 탭에 수기 파일만
+    // 올라가 저장된 경우 — 업로드 이력에 오늘 샵마인 파일이 있으면 그걸 대신 씀(사장님 12/28: F5 해도 3건만 나옴)
+    try {
+      const _head0 = XLSX.utils.sheet_to_json(_wb0.Sheets[_wb0.SheetNames[0]], {header:1, defval:''}).slice(0,5);
+      if (typeof _isPartnerOrderRows === 'function' && _isPartnerOrderRows(_head0) !== false) {
+        const _prev = [invOrderData, invOrderWb, invOrderFileName, invOrderLoadedAt];
+        invOrderData = null;
+        if (_invRestoreFromUploadHistory()) return;
+        [invOrderData, invOrderWb, invOrderFileName, invOrderLoadedAt] = _prev;
+      }
+    } catch(_){}
+    invOrderWb = _wb0;
     const ws = invOrderWb.Sheets[invOrderWb.SheetNames[0]];
     invOrderData = XLSX.utils.sheet_to_json(ws, {defval:'', blankrows:true});
     invOrderFileName = fname;
@@ -14426,8 +14463,25 @@ function handleFileAdd(file, onDone){
       renderStep2();renderStep3();renderUnmatchedHints();renderOmPreview();
       try { logUpload(file, fileBuf, allOrders); } catch(_){}
       // 송장입력 탭에도 합산 동기화 (첫 파일 업로드와 동일하게 추가 파일도 반영)
+      // 단, 송장 탭 주문이 비어 있거나 수기 파일(주문고유코드 없음)뿐이면 이 샵마인 파일을 새 기준으로 삼음
+      // — 수기 파일 위에 붙이면 주문고유코드가 빠져 샵마인 일괄등록이 안 됨(사장님 12/28)
       try {
-        if (invOrderData && added > 0) {
+        if (added > 0 && (!invOrderData || (invOrderWb && _invIsPartnerWb(invOrderWb)))) {
+          const _sa = Date.now().toString();
+          invOrderWb = wb;
+          invOrderData = XLSX.utils.sheet_to_json(ws, {defval:'', blankrows:true});
+          invOrderFileName = file.name; invOrderLoadedAt = _sa;
+          try {
+            const _b = new Uint8Array(fileBuf); let _s = '';
+            for (let _i = 0; _i < _b.length; _i++) _s += String.fromCharCode(_b[_i]);
+            localStorage.setItem('invOrderB64', btoa(_s));
+            localStorage.setItem('invOrderName', file.name);
+            localStorage.setItem('invOrderSavedAt', _sa);
+            localStorage.removeItem('invOrderAppended');
+          } catch(_q) { ['invOrderB64','invOrderName','invOrderSavedAt','invOrderAppended'].forEach(k => { try { localStorage.removeItem(k); } catch(_){} }); }
+          if (typeof invShowOrderInfo === 'function') invShowOrderInfo(file.name, invOrderData.length);
+          if (typeof invCheckReady === 'function') invCheckReady();
+        } else if (invOrderData && added > 0) {
           const rows2 = XLSX.utils.sheet_to_json(ws, {defval:'', blankrows:true});
           const sample = invOrderData[0] || rows2[0] || {};
           const onKey = Object.keys(sample).find(k => /주문번호/.test(k));
