@@ -3450,7 +3450,10 @@ document.addEventListener('DOMContentLoaded',()=>{
     const gcs = document.getElementById('gmarketCouponModeSel');
     if (gcs) gcs.value = _gmarketCouponMode();
   } catch(e){}
-  try { _autoRestoreTodayUploads(); } catch(e){ console.warn('오늘 업로드 자동 복원 실패:', e); }
+  // 파일 사본 저장소(IndexedDB)를 다 읽은 뒤에 오늘 업로드 복원
+  // (기다리는 사이 직거래·또또 주문이 allOrders에 먼저 들어가므로 "비어 있었는지"는 지금 판단해 둠)
+  { const _needRestore = !(Array.isArray(allOrders) && allOrders.length > 0);
+    _fsInit().then(() => { try { if (_needRestore && !(loadedFileNames||[]).length) _autoRestoreTodayUploads(true); } catch(e){ console.warn('오늘 업로드 자동 복원 실패:', e); } }); }
   try { _autoRestoreGrinchemUpload(); } catch(e){ console.warn('또또컴퍼니 업로드 자동 복원 실패:', e); }
   // 직거래 주문은 샵마인 파일 업로드 여부와 무관하게 항상 복원(저장돼있는 주문을 allOrders에 끼워 넣음)
   try { _syncJikgeoraeOrdersIntoAllOrders(); } catch(e){ console.warn('직거래 주문 자동 복원 실패:', e); }
@@ -3465,8 +3468,8 @@ document.addEventListener('DOMContentLoaded',()=>{
 // 이력"(파일 본문까지 보관된 것만)을 업로드했던 순서 그대로 자동으로 다시 읽어들임.
 // (수기 입력 항목, 송장 입력 상태, 직접수정 등 업로드 이후에 했던 조작까지 복원되진 않음 —
 // 그건 이 이력에 안 남기 때문. 하지만 새로고침 때마다 가장 크게 아쉬운 "주문 자체가 사라지는" 건 막아줌)
-function _autoRestoreTodayUploads(){
-  if (Array.isArray(allOrders) && allOrders.length > 0) return;
+function _autoRestoreTodayUploads(force){
+  if (!force && Array.isArray(allOrders) && allOrders.length > 0) return;
   const today = _localISO();
   const hist = loadUploadHistory()
     .filter(h => h.date === today && h.fileBytesB64)
@@ -4498,14 +4501,14 @@ function handleFile(file, onDone) {
         try {
           const _b = new Uint8Array(fileBuf); let _s = '';
           for (let _i = 0; _i < _b.length; _i++) _s += String.fromCharCode(_b[_i]);
-          localStorage.setItem('invOrderB64', btoa(_s));
+          _invSet('invOrderB64', btoa(_s));
           localStorage.setItem('invOrderName', file.name);
           localStorage.setItem('invOrderSavedAt', _sa);
-          localStorage.removeItem('invOrderAppended');
+          _invDel('invOrderAppended');
         } catch(_e) {
           // 용량 초과로 저장 실패 — 어제 파일 같은 옛 저장본이 남아 있으면 새로고침 때 그게 복원돼버리니
           // 지워두고, 복원은 업로드 이력(_invRestoreFromUploadHistory)에 맡김
-          ['invOrderB64','invOrderName','invOrderSavedAt','invOrderAppended'].forEach(k => { try { localStorage.removeItem(k); } catch(_){} });
+          ['invOrderB64','invOrderName','invOrderSavedAt','invOrderAppended'].forEach(k => { try { _invDel(k); } catch(_){} });
         }
         if (typeof invShowOrderInfo === 'function') invShowOrderInfo(file.name, invOrderData.length);
         if (typeof invCheckReady === 'function') invCheckReady();
@@ -8976,11 +8979,90 @@ function clearDlHistory(){
   saveDlHistory([]); renderDlHistory();
 }
 // ── 샵마인 파일 업로드 이력 ──
+// ── 큰 파일 사본 저장소(IndexedDB 'ybFileStore') ──
+// 주문파일 원본 사본(업로드 이력·송장 탭 주문파일)은 크기가 커서, 설정과 같이 localStorage(약 5MB)에 두면 자동 수집으로
+// 파일이 쌓이는 날 꽉 차서 저장이 조용히 실패했음 → 새로고침 후 송장 탭에 수기 3건만 남는 등 문제(사장님 12/28).
+// 파일 사본만 PC의 큰 저장공간(IndexedDB, 디스크 여유만큼)으로 옮김. 설정은 그대로 localStorage.
+// 앱 시작 때 전부 메모리(_FS.cache)로 읽어 두고, 읽기는 동기(_fsGet), 쓰기는 캐시+DB 동시.
+const _FS = { db: null, cache: new Map(), ready: null, done: false };
+function _fsOk(){ return !!_FS.db; }
+function _fsGet(k){ return _FS.cache.get(k); }
+function _fsPut(k, v){
+  _FS.cache.set(k, v);
+  if (_FS.db) { try { _FS.db.transaction('files','readwrite').objectStore('files').put(v, k); } catch(e){ console.warn('파일 저장소 쓰기 실패:', e); } }
+}
+function _fsDel(k){
+  _FS.cache.delete(k);
+  if (_FS.db) { try { _FS.db.transaction('files','readwrite').objectStore('files').delete(k); } catch(e){} }
+}
+function _fsInit(){
+  if (_FS.ready) return _FS.ready;
+  _FS.ready = (async () => {
+    try {
+      _FS.db = await new Promise(res => {
+        try {
+          const r = indexedDB.open('ybFileStore', 1);
+          r.onupgradeneeded = () => { try { r.result.createObjectStore('files'); } catch(_){} };
+          r.onsuccess = () => res(r.result);
+          r.onerror = () => res(null);
+          r.onblocked = () => res(null);
+        } catch(e) { res(null); }
+      });
+      if (_FS.db) {
+        await new Promise(res => {
+          try {
+            const req = _FS.db.transaction('files','readonly').objectStore('files').openCursor();
+            req.onsuccess = () => { const c = req.result; if (c) { _FS.cache.set(c.key, c.value); c.continue(); } else res(); };
+            req.onerror = () => res();
+          } catch(e) { res(); }
+        });
+        // 예전 localStorage에 있던 사본을 옮기고 그 자리는 비움
+        for (const k of ['invOrderB64','invOrderAppended']) {
+          const v = localStorage.getItem(k);
+          if (v != null) { _fsPut('inv:' + k, v); try { localStorage.removeItem(k); } catch(_){} }
+        }
+        try {
+          const raw = JSON.parse(localStorage.getItem(LS_UPHIST)||'[]');
+          if (raw.some(h => h && h.fileBytesB64)) _saveUploadHistory(raw);
+        } catch(_){}
+      }
+    } catch(e) { console.warn('파일 저장소 열기 실패:', e); }
+    _FS.done = true;
+  })();
+  return _FS.ready;
+}
+// 송장 탭 주문파일 사본(invOrderB64·invOrderAppended)은 큰 저장소로, 이름·시각 같은 작은 값은 localStorage
+function _invSet(k, v){ if (_fsOk() && (k === 'invOrderB64' || k === 'invOrderAppended')) { _fsPut('inv:' + k, v); return; } localStorage.setItem(k, v); }
+function _invGet(k){ if (_fsOk() && (k === 'invOrderB64' || k === 'invOrderAppended')) { const v = _fsGet('inv:' + k); return v == null ? null : v; } return localStorage.getItem(k); }
+function _invDel(k){ _fsDel('inv:' + k); try { localStorage.removeItem(k); } catch(_){} }
+
 const LS_UPHIST = 'yb_upload_history';
 const UPHIST_MAX_ENTRIES = 30;
 const UPHIST_BYTES_KEEP = 10;
-function loadUploadHistory(){ try{return JSON.parse(localStorage.getItem(LS_UPHIST)||'[]');}catch{return [];} }
-function _saveUploadHistory(a){ try{ localStorage.setItem(LS_UPHIST, JSON.stringify(a)); return true; }catch(e){ return false; } }
+// 목록(메타)은 localStorage, 파일 본문은 큰 저장소('up:'+id) — 읽을 때 본문을 붙여서 돌려줌(기존 코드 그대로 동작)
+function loadUploadHistory(){
+  let a; try { a = JSON.parse(localStorage.getItem(LS_UPHIST)||'[]'); } catch { a = []; }
+  for (const h of a) { if (h && !h.fileBytesB64 && h.hasBytes) h.fileBytesB64 = _fsGet('up:' + h.id) || ''; }
+  return a;
+}
+function _saveUploadHistory(a){
+  try {
+    if (_fsOk()) {
+      const keep = new Set();
+      const meta = a.map(h => {
+        const m = Object.assign({}, h); delete m.fileBytesB64;
+        const k = 'up:' + h.id;
+        if (h.fileBytesB64) { if (_fsGet(k) !== h.fileBytesB64) _fsPut(k, h.fileBytesB64); m.hasBytes = true; keep.add(k); }
+        else m.hasBytes = false;
+        return m;
+      });
+      for (const k of [..._FS.cache.keys()]) if (String(k).startsWith('up:') && !keep.has(k)) _fsDel(k);
+      localStorage.setItem(LS_UPHIST, JSON.stringify(meta));
+      return true;
+    }
+    localStorage.setItem(LS_UPHIST, JSON.stringify(a)); return true;
+  } catch(e){ return false; }
+}
 function logUpload(file, arrayBuffer, orders){
   if (!file || !arrayBuffer) return;
   const summary = {};
@@ -11123,10 +11205,10 @@ function invLoadOrder(file) {
         let bin = '';
         bytes.forEach(b => bin += String.fromCharCode(b));
         const sa = Date.now().toString();
-        localStorage.setItem('invOrderB64', btoa(bin));
+        _invSet('invOrderB64', btoa(bin));
         localStorage.setItem('invOrderName', file.name);
         localStorage.setItem('invOrderSavedAt', sa);
-        localStorage.removeItem('invOrderAppended');
+        _invDel('invOrderAppended');
         invOrderLoadedAt = sa;
       } catch(se) {}
       invShowOrderInfo(file.name, rows.length);
@@ -11193,14 +11275,14 @@ async function invLoadOrderAdd(files) {
         const bytes = new Uint8Array(arrayBuf);
         let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b));
         const sa = Date.now().toString();
-        localStorage.setItem('invOrderB64', btoa(bin));
+        _invSet('invOrderB64', btoa(bin));
         localStorage.setItem('invOrderName', file.name);
         localStorage.setItem('invOrderSavedAt', sa);
-        localStorage.removeItem('invOrderAppended');
+        _invDel('invOrderAppended');
         invOrderLoadedAt = sa;
       } catch(_){
         // 저장공간이 차서 저장 실패 — 예전 저장본(수기 3건 등)이 남아 있으면 새로고침 때 그게 다시 잡히니 지움
-        ['invOrderB64','invOrderName','invOrderSavedAt','invOrderAppended'].forEach(k => { try { localStorage.removeItem(k); } catch(_){} });
+        ['invOrderB64','invOrderName','invOrderSavedAt','invOrderAppended'].forEach(k => { try { _invDel(k); } catch(_){} });
       }
     } catch(err) {
       if (infoEl) infoEl.innerHTML = '<span style="color:var(--danger)">❌ 파일 읽기 실패: ' + escHtml(err.message) + '</span>';
@@ -11243,9 +11325,9 @@ function _invAppendOrderFile(file) {
     invOrderData = (invOrderData || []).concat(fresh);
     invOrderFileName = invOrderFileName ? (invOrderFileName + ' + ' + file.name) : file.name;
     try {
-      const appended = JSON.parse(localStorage.getItem('invOrderAppended')||'[]');
+      const appended = JSON.parse(_invGet('invOrderAppended')||'[]');
       appended.push({ fname: file.name, rows: fresh });
-      localStorage.setItem('invOrderAppended', JSON.stringify(appended));
+      _invSet('invOrderAppended', JSON.stringify(appended));
     } catch(_e) {}
     if (dupSkipped > 0 && infoEl) {
       infoEl.insertAdjacentHTML('beforeend',
@@ -11269,10 +11351,10 @@ function invShowOrderInfo(fname, count) {
 
 function invClearSavedOrder() {
   if (!confirm('저장된 주문파일을 삭제할까요?')) return;
-  localStorage.removeItem('invOrderB64');
+  _invDel('invOrderB64');
   localStorage.removeItem('invOrderName');
   localStorage.removeItem('invOrderSavedAt');
-  localStorage.removeItem('invOrderAppended');
+  _invDel('invOrderAppended');
   invOrderData = null; invOrderWb = null; invOrderFileName = ''; invOrderLoadedAt = null;
   document.getElementById('invOrderInfo').innerHTML = '';
   invCheckReady();
@@ -11311,13 +11393,14 @@ function _invRestoreFromUploadHistory(){
   return false;
 }
 function invRestoreOrder() {
-  const b64 = localStorage.getItem('invOrderB64');
+  if (!_FS.done) { _fsInit().then(() => invRestoreOrder()); return; }
+  const b64 = _invGet('invOrderB64');
   const fname = localStorage.getItem('invOrderName');
   const savedAt = localStorage.getItem('invOrderSavedAt');
   if (!b64 || !fname) { if (!invOrderData) _invRestoreFromUploadHistory(); return; }
   // 24시간 이내만 복원
   if (savedAt && Date.now() - +savedAt > 86400000) {
-    localStorage.removeItem('invOrderB64');
+    _invDel('invOrderB64');
     localStorage.removeItem('invOrderName');
     localStorage.removeItem('invOrderSavedAt');
     if (!invOrderData) _invRestoreFromUploadHistory();
@@ -11348,7 +11431,7 @@ function invRestoreOrder() {
     invOrderLoadedAt = savedAt;
     // 추가 업로드 파일들도 복원
     try {
-      const appended = JSON.parse(localStorage.getItem('invOrderAppended')||'[]');
+      const appended = JSON.parse(_invGet('invOrderAppended')||'[]');
       appended.forEach(a => {
         if (a && Array.isArray(a.rows) && a.rows.length) {
           invOrderData = invOrderData.concat(a.rows);
@@ -12397,7 +12480,7 @@ function invReset() {
     invOrderData = null; invOrderWb = null; invOrderFileName = '';
     invTrackFiles = []; invResultData = null;
     invResolveCtx = null; invPreviewRows = [];
-    localStorage.removeItem('invOrderAppended');
+    _invDel('invOrderAppended');
     const ids = ['invOrderInfo','invTrackList','invSummary'];
     ids.forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
     const vendorCard = document.getElementById('invVendorCard');
@@ -14474,11 +14557,11 @@ function handleFileAdd(file, onDone){
           try {
             const _b = new Uint8Array(fileBuf); let _s = '';
             for (let _i = 0; _i < _b.length; _i++) _s += String.fromCharCode(_b[_i]);
-            localStorage.setItem('invOrderB64', btoa(_s));
+            _invSet('invOrderB64', btoa(_s));
             localStorage.setItem('invOrderName', file.name);
             localStorage.setItem('invOrderSavedAt', _sa);
-            localStorage.removeItem('invOrderAppended');
-          } catch(_q) { ['invOrderB64','invOrderName','invOrderSavedAt','invOrderAppended'].forEach(k => { try { localStorage.removeItem(k); } catch(_){} }); }
+            _invDel('invOrderAppended');
+          } catch(_q) { ['invOrderB64','invOrderName','invOrderSavedAt','invOrderAppended'].forEach(k => { try { _invDel(k); } catch(_){} }); }
           if (typeof invShowOrderInfo === 'function') invShowOrderInfo(file.name, invOrderData.length);
           if (typeof invCheckReady === 'function') invCheckReady();
         } else if (invOrderData && added > 0) {
@@ -14496,9 +14579,9 @@ function handleFileAdd(file, onDone){
             invOrderData = invOrderData.concat(fresh);
             invOrderFileName = invOrderFileName ? (invOrderFileName + ' + ' + file.name) : file.name;
             try {
-              const appended = JSON.parse(localStorage.getItem('invOrderAppended')||'[]');
+              const appended = JSON.parse(_invGet('invOrderAppended')||'[]');
               appended.push({ fname: file.name, rows: fresh });
-              localStorage.setItem('invOrderAppended', JSON.stringify(appended));
+              _invSet('invOrderAppended', JSON.stringify(appended));
             } catch(_q) {}
             if (typeof invShowOrderInfo === 'function') invShowOrderInfo(invOrderFileName, invOrderData.length);
             if (typeof invCheckReady === 'function') invCheckReady();
