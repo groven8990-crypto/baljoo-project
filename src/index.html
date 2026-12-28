@@ -11979,6 +11979,32 @@ function invProcess() {
       }
       return newRow;
     });
+    // 2차 매칭: 거래처 이름이 안 맞아서(회신파일이 다른 거래처로 잡힘 — 예: 해담별·늘푸른 회신이 "일비"로 표시) 못 찾은 주문을
+    // 다른 회신파일에서 한 번 더 찾음. 이미 다른 주문에 쓴 송장번호는 빼고, 후보가 딱 1건이고 주소도 맞을 때만 채택(사장님 12/28)
+    {
+      const usedNo = new Set(invResultData.map(r => String(r[trackCol]||'').replace(/\s+/g,'')).filter(Boolean));
+      const _isKnownCourier3 = c => /^(우체국택배|CJ대한통운|롯데택배|한진택배|로젠택배|경동택배)$/.test(c);
+      for (const pr of invPreviewRows) {
+        if (pr.status !== 'unmatch' || !pr.name) continue;
+        const cands = [];
+        for (const tf of invTrackFiles) {
+          if (tf.addrOnly || !tf.map) continue;
+          const es = tf.map[pr.name] || [];
+          for (const e of es) if (!usedNo.has(String(e.no).replace(/\s+/g,''))) cands.push({e, tf});
+        }
+        const uniq = [...new Map(cands.map(c => [c.e.no, c])).values()];
+        if (uniq.length !== 1) continue;
+        const {e, tf} = uniq[0];
+        if (pr.oAddr && e.addr && invAddrScoreSmart(e.addr, pr.oAddr) < 6) continue;
+        const tc = e.courier ? normalizeCourier(e.courier) : '';
+        const vcd = pr.vendor ? invLookupCourier(pr.vendor).courier : null;
+        const courier = (tc && _isKnownCourier3(tc)) ? tc : normalizeCourier(tf.courierName || vcd || e.courier || '롯데택배');
+        invResultData[pr.rowIdx][trackCol] = e.no;
+        invResultData[pr.rowIdx][courierCol] = courier;
+        usedNo.add(String(e.no).replace(/\s+/g,''));
+        Object.assign(pr, {courier, track: e.no, status: 'match', crossVendor: tf.vendorName || ''});
+      }
+    }
     invResolveCtx = {trackCol, courierCol, prodCol, dupReg};
     invRenderResult();
     const previewCard = document.getElementById('invPreviewCard');
@@ -12030,7 +12056,7 @@ function invRenderResult() {
       ? invDupSelectHtml(p.rowIdx)
       : '<span style="font-family:monospace;font-size:12px">' + escHtml(p.track||'—') + '</span>';
     const statusCell = p.status==='match'
-      ? '<span class="badge badge-green">✅ 완료</span>'
+      ? '<span class="badge badge-green">✅ 완료</span>' + (p.crossVendor != null ? '<div style="font-size:10px;color:var(--text3)">다른 거래처 파일(' + escHtml(p.crossVendor||'미확인') + ')에서 찾음</div>' : '')
       : p.status==='dup'
         ? (p.track ? '<span class="badge badge-green">✅ 선택됨</span>' : '<span class="badge badge-warn">⚠ 선택 필요</span>')
         : '<span class="badge badge-warn">⚠ 미매칭</span>';
