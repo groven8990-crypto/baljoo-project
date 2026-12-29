@@ -34,7 +34,7 @@ jobs:
       - name: Add order collector
         run: |
           mkdir -p src/vm/shared
-          cp tools/order-collector/collector.ts tools/order-collector/install.sh src/vm/
+          cp tools/order-collector/collector.ts tools/order-collector/install.sh tools/order-collector/key.sh src/vm/
           cp mobile/supabase/functions/_shared/{types,naver,coupang}.ts src/vm/shared/
       - name: Upload src as Pages artifact
         uses: actions/upload-pages-artifact@v3
