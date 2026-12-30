@@ -23229,7 +23229,12 @@ function renderRgCard(){
     const e = _rgEnd(d);
     return isFinite(e) ? `마감: 기본 ${f.cutTime} (보고서 받은 기록 없음)` : '아직 보고서 안 받음 — 지금까지 판매 전부 포함';
   };
-  const blocks = dates.map(d => {
+  // 날짜 줄이 14개까지 길게 늘어져서(사장님 12/30 "너무 길다") — 최근 3일 + 지금 보고일자·같이 보고로 고른 날짜만 보이고
+  // 나머지는 "이전 N일 더 보기"로 접어 둠
+  const _rgSel = new Set([date, ...rgExtraDates(date)]);
+  const _rgShown = dates.filter((d, i) => window._rgShowAllDays || i < 3 || _rgSel.has(d));
+  const _rgHiddenN = dates.length - _rgShown.length;
+  const blocks = _rgShown.map(d => {
     const list = byDate[d].slice().sort((a,b) => String(a.paid_at).localeCompare(String(b.paid_at)));
     let cnt = 0, units = 0, sales = 0;
     list.forEach(r => { cnt++; units += _rgUnitsPer(r.name) * (Number(r.qty)||1); sales += _rgSalesOf(r); });
@@ -23265,7 +23270,10 @@ function renderRgCard(){
     let c = 0, u = 0, sv = 0; sel.forEach(x => byDate[x].forEach(r => { c++; u += _rgUnitsPer(r.name) * (Number(r.qty)||1); sv += _rgSalesOf(r); }));
     note = `<p style="font-size:12.5px;margin:0 0 8px;padding:6px 10px;background:#ecfdf5;border:1px solid #10b981;border-radius:6px;color:#065f46"><b>이번 보고(${fmtD(date)})에 포함:</b> ${sel.map(fmtD).join(' + ')} → ${c}건 · ${u}개 · <b>${sv.toLocaleString()}원</b></p>`;
   }
-  el.innerHTML = note + blocks;
+  const more = (_rgHiddenN > 0 || window._rgShowAllDays) && dates.length > 3
+    ? `<button class="btn btn-sm" style="width:100%;font-size:12px" onclick="window._rgShowAllDays=!window._rgShowAllDays;renderRgCard()">${window._rgShowAllDays ? '▲ 접기 (최근 3일만 보기)' : `▼ 이전 ${_rgHiddenN}일 더 보기`}</button>`
+    : '';
+  el.innerHTML = note + blocks + more;
 }
 // 매출 보고서 사업자 섹션 안의 "로켓그로스 판매 내역" — 이 보고에 들어간 로켓그로스 판매를 결제일별로 나눠 보여줌
 // (전날 마감 뒤 판매·탭 생기기 전 판매처럼 다른 날 결제분이 섞여 들어와도 날짜가 보이게 — 사장님 요청 12/9)
