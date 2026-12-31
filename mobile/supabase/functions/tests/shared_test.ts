@@ -102,3 +102,13 @@ Deno.test("재고 알림: 짧은 문구 (브랜드 · 총 재고 · 옵션별)",
   assertEquals(m.title, "LNH 마그네슘 재고 110개 · 품절 임박 1");
   assertEquals(m.body, "1개 100 · 2개 10⚠️ · 3개 0");
 });
+
+Deno.test("재고 알림: 뻥튀기처럼 '개'가 없는 옵션명은 그대로 · 상품별 제목", () => {
+  const m = stockMessage("자꾸가게", [
+    { name: "현미 뻥튀기 100g 10봉", item: "100g 10봉", qty: 40, sold30: 0 },
+    { name: "현미 뻥튀기 100g 5봉", item: "100g 5봉", qty: 3, sold30: 30 },
+  ], "뻥튀기");
+  assertEquals(m.title, "현미 뻥튀기 재고 43개 · 품절 임박 1");
+  assertEquals(m.body, "100g 10봉 40 · 100g 5봉 3⚠️");
+  assertEquals(m.tag, "stock-자꾸가게-뻥튀기");
+});
