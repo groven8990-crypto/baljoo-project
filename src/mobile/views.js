@@ -118,26 +118,38 @@ async function renderLive() {
   liveTimer = setTimeout(() => { if (!document.hidden) renderLive(); else liveTimer = null; }, 60_000);
 }
 // ── 로켓그로스 재고 (오라클 수집기가 오전 9시 · 오후 5시 · 요청 시 갱신) ─────
-const stockLabel = (name) => { const m = [...String(name).matchAll(/(\d+)\s*개/g)].pop(); return m ? `${m[1]}개` : String(name).slice(0, 12); };
+const stockLabel = (name) => { const m = [...String(name).matchAll(/(\d+)\s*개/g)].pop(); return m ? `${m[1]}개` : String(name).trim().slice(0, 14); };
 
 async function renderStock() {
   const box = $('stockBox');
   if (!box) return;
-  const { data, error } = await db.from('rg_stock').select('vendor_item_id, name, qty, sold30, updated_at');
+  const { data, error } = await db.from('rg_stock').select('vendor_item_id, name, item, keyword, qty, sold30, updated_at');
   if (!$('stockBox') || error || !data?.length) { if ($('stockBox')) box.innerHTML = ''; return; }
-  const rows = data.map((r) => ({ ...r, label: stockLabel(r.name), perDay: r.sold30 / 30 })).sort((a, b) => parseInt(a.label) - parseInt(b.label));
-  const total = rows.reduce((a, r) => a + r.qty, 0);
-  const brand = String(rows[0].name || '').trim().split(/\s+/)[0];
-  const at = new Date(Math.max(...rows.map((r) => Date.parse(r.updated_at))))
+  const byLabel = (a, b) => (parseInt(a.label) || 0) - (parseInt(b.label) || 0) || a.label.localeCompare(b.label, 'ko');
+  const groups = new Map(); // 상품(마그네슘 · 뻥튀기)별로 나눔
+  for (const r of data) {
+    const k = r.keyword || '마그네슘';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({ ...r, label: stockLabel(r.item || r.name), perDay: r.sold30 / 30 });
+  }
+  const at = new Date(Math.max(...data.map((r) => Date.parse(r.updated_at))))
     .toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' });
+  const section = ([kw, rows]) => {
+    rows.sort(byLabel);
+    const total = rows.reduce((a, r) => a + r.qty, 0);
+    const brand = String(rows[0].name || '').trim().split(/\s+/)[0];
+    return `<div style="display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid var(--line2)">
+      <div class="row" style="align-items:flex-end"><span class="meta">${esc(brand === kw ? kw : `${brand} ${kw}`)} · 판매 가능</span><b style="font-size:20px">${won(total)}개</b></div>
+      ${rows.map((r) => {
+        const days = r.perDay > 0 ? Math.floor(r.qty / r.perDay) : null;
+        const warn = r.qty === 0 ? '품절' : days !== null ? `약 ${days}일분` : '';
+        return `<div class="tbl" style="grid-template-columns:1.2fr 1fr 1fr"><span>${esc(r.label)}</span><b class="r${r.qty === 0 || (days !== null && days < 7) ? ' orange' : ''}">${won(r.qty)}개</b><span class="r meta">${esc(warn)}</span></div>`;
+      }).join('')}
+    </div>`;
+  };
   box.innerHTML = `<div class="card" id="stock" style="gap:8px">
     <div class="row"><b>로켓그로스 재고</b><span class="meta">${esc(at)} 기준</span></div>
-    <div><div class="meta">${esc(brand)} 마그네슘 · 판매 가능</div><div class="big">${won(total)}개</div></div>
-    ${rows.map((r) => {
-      const days = r.perDay > 0 ? Math.floor(r.qty / r.perDay) : null;
-      const warn = r.qty === 0 ? '품절' : days !== null && days < 7 ? `약 ${days}일분` : days !== null ? `약 ${days}일분` : '';
-      return `<div class="tbl" style="grid-template-columns:1fr 1fr 1fr"><span>${esc(r.label)} 묶음</span><b class="r${r.qty === 0 || (days !== null && days < 7) ? ' orange' : ''}">${won(r.qty)}개</b><span class="r meta">${esc(warn)}</span></div>`;
-    }).join('')}
+    ${[...groups].map(section).join('')}
     ${state.role === 'admin' ? '<button class="btn" type="button" id="stockNow">지금 재고 다시 조회</button>' : ''}
     <div class="meta">매일 오전 9시 · 오후 5시 자동 갱신 · 묶음 옵션은 쿠팡에서 재고를 따로 관리합니다</div>
   </div>`;

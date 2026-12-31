@@ -104,17 +104,19 @@ for (const a of accounts) {
       if (state._revenue_now) await ingest({ action: "revenue_done", account_id: a.id, info }).catch(() => {});
     }
   }
-  // 로켓그로스 마그네슘 재고: 매일 오전 9시 · 오후 5시(한국 시간) 회차에만 폰으로 보냄
+  // 로켓그로스 재고(마그네슘 · 뻥튀기): 매일 오전 9시 · 오후 5시(한국 시간) 회차에만 폰으로 보냄 — 상품마다 알림 1개
   const kst = new Date(now.getTime() + 9 * 3600_000);
   // 앱에서 "지금 재고 보기"를 누르면 서버가 _stock_now 를 켜서 다음 회차(5분 안)에 바로 보냄
   if (a.platform === "coupang" && (state._stock_now || ([9, 17].includes(kst.getUTCHours()) && kst.getUTCMinutes() < 5))) {
-    try {
-      const stock = await fetchRgStock(account, "마그네슘");
-      const r = await ingest({ action: "stock", account_id: a.id, stock });
-      console.log(`📦 ${a.id}: 로켓그로스 마그네슘 ${stock.length}개 옵션 · 알림 ${r.pushed}명`);
-    } catch (e) {
-      console.log(`⚠️ ${a.id} 재고: ${(e as Error).message}`);
-      await ingest({ action: "stock", account_id: a.id, error: (e as Error).message }).catch(() => {});
+    for (const keyword of ["마그네슘", "뻥튀기"]) {
+      try {
+        const stock = await fetchRgStock(account, keyword);
+        const r = await ingest({ action: "stock", account_id: a.id, keyword, stock });
+        console.log(`📦 ${a.id}: 로켓그로스 ${keyword} ${stock.length}개 옵션 · 알림 ${r.pushed}명`);
+      } catch (e) {
+        console.log(`⚠️ ${a.id} ${keyword} 재고: ${(e as Error).message}`);
+        await ingest({ action: "stock", account_id: a.id, keyword, error: (e as Error).message }).catch(() => {});
+      }
     }
   }
 }

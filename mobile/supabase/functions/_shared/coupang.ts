@@ -107,7 +107,7 @@ export const fetchCoupang: Adapter = async (account, since, now) => {
 // 상품명에 keyword 가 들어간 로켓그로스 옵션의 주문 가능 재고 · 최근 30일 판매량.
 //  1) seller-products (businessTypes=rocketGrowth, sellerProductName) 로 옵션ID · 이름 찾기
 //  2) rg/inventory/summaries?vendorItemId= 로 옵션별 재고 (분당 50회 제한 — 옵션 수가 적어 문제 없음)
-export interface RgStock { vendorItemId: string; name: string; qty: number; sold30: number }
+export interface RgStock { vendorItemId: string; name: string; item?: string; qty: number; sold30: number }
 
 async function cpGet(ref: string, path: string, params: URLSearchParams) {
   const query = params.toString();
@@ -124,7 +124,7 @@ async function cpGet(ref: string, path: string, params: URLSearchParams) {
 export async function fetchRgStock(account: { secret_ref: string }, keyword: string): Promise<RgStock[]> {
   const ref = account.secret_ref;
   const vendorId = secret(`COUPANG_${ref}_VENDOR_ID`);
-  const items = new Map<string, string>();
+  const items = new Map<string, { name: string; item: string }>();
   let nextToken = "";
   do {
     const p = new URLSearchParams({ vendorId, maxPerPage: "100", sellerProductName: keyword, businessTypes: "rocketGrowth" });
@@ -135,19 +135,20 @@ export async function fetchRgStock(account: { secret_ref: string }, keyword: str
       for (const it of prod.items ?? []) {
         // 문서 표와 예시의 필드 이름이 달라 둘 다 봄 (rocketGrowthItemData / rocketGrowthItem)
         const vid = (it.rocketGrowthItemData ?? it.rocketGrowthItem)?.vendorItemId;
-        if (vid) items.set(String(vid), [prod.sellerProductName, it.itemName].filter(Boolean).join(" "));
+        if (vid) items.set(String(vid), { name: [prod.sellerProductName, it.itemName].filter(Boolean).join(" "), item: String(it.itemName ?? "") });
       }
     }
     nextToken = String(body.nextToken ?? "").trim();
   } while (nextToken);
 
   const out: RgStock[] = [];
-  for (const [vid, name] of items) {
+  for (const [vid, { name, item }] of items) {
     const body = await cpGet(ref, `/v2/providers/rg_open_api/apis/api/v1/vendors/${vendorId}/rg/inventory/summaries`, new URLSearchParams({ vendorItemId: vid }));
     const d = (body.data ?? [])[0];
     out.push({
       vendorItemId: vid,
       name,
+      item,
       qty: Number(d?.inventoryDetails?.totalOrderableQuantity ?? 0),
       sold30: Number(d?.salesCountMap?.SALES_COUNT_LAST_THIRTY_DAYS ?? 0),
     });

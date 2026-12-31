@@ -99,13 +99,15 @@ Deno.serve(async (req) => {
       console.error("stock error", account.id, String(b.error).slice(0, 500));
       return Response.json({ ok: true });
     }
+    const keyword = str(b.keyword, 20) ?? "마그네슘";
     const rows = (Array.isArray(b.stock) ? b.stock : []).slice(0, 50) as Record<string, unknown>[];
-    if (!rows.length) return Response.json({ pushed: 0 });
+    // 이 계정에 해당 로켓그로스 상품이 없으면 0개 — 진단용으로만 남김
+    if (!rows.length) { console.log("stock empty", account.id, keyword); return Response.json({ pushed: 0 }); }
     await db.from("rg_stock").upsert(rows.map((r) => ({
-      vendor_item_id: String(r.vendorItemId), account_id: account.id, name: str(r.name, 200),
+      vendor_item_id: String(r.vendorItemId), account_id: account.id, name: str(r.name, 200), item: str(r.item, 100), keyword,
       qty: Math.round(Number(r.qty) || 0), sold30: Math.round(Number(r.sold30) || 0), updated_at: new Date().toISOString(),
     })), { onConflict: "vendor_item_id" });
-    return Response.json({ pushed: await pushToMembers(db, "stock", stockMessage(account.store_name, rows)) });
+    return Response.json({ pushed: await pushToMembers(db, "stock", stockMessage(account.store_name, rows, keyword)) });
   }
 
   if (b.action === "revenue") {
