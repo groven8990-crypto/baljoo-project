@@ -4328,7 +4328,7 @@ function handleFile(file, onDone) {
         const autoAdded2=autoRegisterBracketCodes(allOrders);
         if(autoAdded2>0) rematchAllOrders();
         setSt('당근 주문 ' + res.added + '건 로드됨');
-        _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
+        _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();_syncGrinchemOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
         loadedFileNames.push(file.name);
         renderLoadedFiles();
         saveToHistory(file.name, allOrders);
@@ -4345,7 +4345,7 @@ function handleFile(file, onDone) {
         const autoAdded3=autoRegisterBracketCodes(allOrders);
         if(autoAdded3>0) rematchAllOrders();
         setSt('11번가 주문 ' + res.added + '건 로드됨' + (res.dupSkipped?` (중복 ${res.dupSkipped} 제외)`:''));
-        _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
+        _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();_syncGrinchemOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
         loadedFileNames.push(file.name);
         renderLoadedFiles();
         saveToHistory(file.name, allOrders);
@@ -4360,7 +4360,7 @@ function handleFile(file, onDone) {
         groupedOrders={};unmatchedList=[];allOrders=[];totalCount=0;loadedFileNames=[];_mergeDecisions=new Set();
         const res = _addPartnerOrdersFromRows(rows, partnerHr, file.name);
         setSt('거래처 발주서 ' + res.added + '건 로드됨' + (res.dupSkipped?` (중복 ${res.dupSkipped} 제외)`:''));
-        _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
+        _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();_syncGrinchemOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
         loadedFileNames.push(file.name); renderLoadedFiles(); saveToHistory(file.name, allOrders); saveLastFile(file.name); showLastFileCard();
         try { logUpload(file, fileBuf, allOrders); } catch(_){}
         return;
@@ -4372,7 +4372,7 @@ function handleFile(file, onDone) {
         const autoAdded4=autoRegisterBracketCodes(allOrders);
         if(autoAdded4>0) rematchAllOrders();
         setSt('식자재코리아 주문 ' + res.added + '건 로드됨' + (res.dupSkipped?` (중복 ${res.dupSkipped} 제외)`:''));
-        _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
+        _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();_syncGrinchemOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
         loadedFileNames.push(file.name);
         renderLoadedFiles();
         saveToHistory(file.name, allOrders);
@@ -4482,7 +4482,7 @@ function handleFile(file, onDone) {
       // 발주처]품목명 형태 자동 등록 후 재매칭
       const autoAdded=autoRegisterBracketCodes(allOrders);
       if(autoAdded>0) rematchAllOrders();
-      setSt('');_syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
+      setSt('');_syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();_syncGrinchemOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
       // 이력 저장
       loadedFileNames.push(file.name);
       renderLoadedFiles();
@@ -10423,7 +10423,7 @@ function regenOrders(){
   autoRegisterBracketCodes(allOrders);  // 발주처]품목명 형태 자동 등록
   rematchAllOrders();
   switchTab('order');
-  _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
+  _syncDinetteOrdersIntoAllOrders();_syncJikgeoraeOrdersIntoAllOrders();_syncGrinchemOrdersIntoAllOrders();renderStep2();goStep(2);renderUnmatchedHints();renderOmPreview();
 }
 function prefill(code, product, selectOpt){
   switchTab('codes');switchSubTab('code');
@@ -21781,6 +21781,15 @@ function _saveGrinchemUploadForRestore(file, arrayBuffer){
     if (idx >= 0) files[idx] = entry; else files.push(entry);
     localStorage.setItem(LS_GRINCHEM_UPLOAD, JSON.stringify({ date: today, files }));
   } catch(e){}
+}
+// 샵마인 파일을 새로 읽으면(첫 업로드·새로고침 자동 복원) allOrders를 통째로 비우는데, 그때 이미 넣어 둔 또또컴퍼니 주문도
+// 같이 지워져서 발주서에서 사라졌음(사장님 12/31: 새로고침하면 또또 발주가 안 올라옴) → 비운 뒤 또또 주문을 다시 넣음
+function _syncGrinchemOrdersIntoAllOrders(){
+  try {
+    if (!Array.isArray(srGrinchemStagedRows) || !srGrinchemStagedRows.length) return;
+    if ((allOrders||[]).some(o => /^그린켐/.test(String(o.order_no||'')))) return;
+    _srProcessGrinchemStaged();
+  } catch(e) { console.warn('또또컴퍼니 주문 다시 넣기 실패:', e); }
 }
 function _autoRestoreGrinchemUpload(){
   if (srGrinchemStagedRows.length > 0) return;
