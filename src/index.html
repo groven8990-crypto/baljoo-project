@@ -18183,7 +18183,8 @@ function reconExportXlsx() {
       <div style="font-size:12px;font-weight:700;color:#92400E;padding-bottom:8px">🍘 현미스낵</div>
       <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">판매수수료율(%)</label><input class="inp" id="rgSnackFeePct" type="number" step="0.1" style="width:110px;font-size:12px"></div>
       <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">개당 물류비(원)</label><input class="inp" id="rgSnackPerUnit" type="number" step="1" style="width:150px;font-size:12px"></div>
-      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">옵션별 쿠폰 할인(정산 전, 묶음수:원)</label><input class="inp" id="rgSnackCoupons" placeholder="없으면 비움" style="width:150px;font-size:12px"></div>
+      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">쿠폰 적용 판매가(정산 전, 묶음수:원)</label><input class="inp" id="rgSnackPrices" placeholder="1:7890" style="width:150px;font-size:12px"></div>
+      <div><label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">옵션별 쿠폰 할인(판매가 안 정한 묶음만)</label><input class="inp" id="rgSnackCoupons" placeholder="없으면 비움" style="width:150px;font-size:12px"></div>
       <span style="font-size:11px;color:var(--text3);padding-bottom:8px">위 마그네슘 설정과 같이 [저장]</span>
     </div>
     <div id="rgList"></div>
@@ -23003,7 +23004,9 @@ function rgLoadFee(){
   // 기본 1개 7,300원(사장님 쿠팡 쿠폰 98956047 — 로켓그로스 1개 옵션 포함, 최종가 13,890원)
   const okC = c => (c && typeof c === 'object' && !Array.isArray(c)) ? c : { 1: 7300 };
   // snack: 현미스낵(현미 뻥튀기) 로켓그로스 전용 수수료율·개당 물류비·쿠폰(사장님 12/31 현미스낵도 그로스 입고) — 마그네슘과 따로
-  const okS = (v, pct) => { v = (v && typeof v === 'object') ? v : {}; return { pct: v.pct != null && v.pct !== '' ? Number(v.pct)||0 : pct, perUnit: Number(v.perUnit)||0, coupons: (v.coupons && typeof v.coupons === 'object' && !Array.isArray(v.coupons)) ? v.coupons : {} }; };
+  // prices: 묶음 수별 "쿠폰 적용 판매가"(정산 전 매출로 씀) — 로켓그로스 주문 API엔 정상가만 나와서(사장님 12/31: 현미스낵 1개 7,890원이 실제 판매가)
+  const okObj = o => (o && typeof o === 'object' && !Array.isArray(o)) ? o : null;
+  const okS = (v, pct) => { v = (v && typeof v === 'object') ? v : {}; return { pct: v.pct != null && v.pct !== '' ? Number(v.pct)||0 : pct, perUnit: Number(v.perUnit)||0, coupons: okObj(v.coupons) || {}, prices: okObj(v.prices) || { 1: 7890 } }; };
   try { const v = JSON.parse(localStorage.getItem('yb_rg_fee')||'null'); if (v && typeof v === 'object') { const pct = Number(v.pct)||0; return { pct, perUnit: Number(v.perUnit)||0, on: v.on !== false, cutTime: okT(v.cutTime), coupons: okC(v.coupons), snack: okS(v.snack, pct) }; } } catch(_){}
   return { pct: 12, perUnit: 0, on: true, cutTime: '16:00', coupons: { 1: 7300 }, snack: okS(null, 12) };
 }
@@ -23031,6 +23034,9 @@ function _rgCouponOf(r){
 function _rgSalesOf(r){
   const st = _rgSettleOf(r);
   if (st) return Math.max(0, st.sale - st.coupon);
+  // 쿠폰 적용 판매가를 정해 둔 상품·묶음(현미스낵 1개 7,890원)은 그 값 × 수량
+  const fx = Number((_rgCfg(r).prices || {})[_rgUnitsPer(r.name)]) || 0;
+  if (fx > 0) return fx * (Number(r.qty) || 1);
   return Math.max(0, (Number(r.amount)||0) - (Number(r.discount)||0) - _rgCouponOf(r));
 }
 // 수수료 = 정산 데이터가 있으면 실제 판매수수료(부가세 포함) + 개당 물류비, 없으면 수수료율 + 개당 물류비
@@ -23186,8 +23192,10 @@ function rgSaveSettings(){
   const coupons = (cpTxt != null && typeof _srParseCouponTiers === 'function') ? _srParseCouponTiers(cpTxt) : rgLoadFee().coupons;
   const _sv = id => { const e = document.getElementById(id); return e ? e.value : null; };
   const sPct = parseFloat(_sv('rgSnackFeePct')), sPer = parseFloat(_sv('rgSnackPerUnit')), sCp = _sv('rgSnackCoupons');
+  const sPr = _sv('rgSnackPrices');
   const snack = { pct: isNaN(sPct) ? (isNaN(pct) ? 12 : pct) : sPct, perUnit: isNaN(sPer) ? 0 : sPer,
-                  coupons: (sCp != null && typeof _srParseCouponTiers === 'function') ? _srParseCouponTiers(sCp) : rgLoadFee().snack.coupons };
+                  coupons: (sCp != null && typeof _srParseCouponTiers === 'function') ? _srParseCouponTiers(sCp) : rgLoadFee().snack.coupons,
+                  prices: (sPr != null && typeof _srParseCouponTiers === 'function') ? _srParseCouponTiers(sPr) : rgLoadFee().snack.prices };
   rgSaveFee({ pct: isNaN(pct) ? 12 : pct, perUnit: isNaN(perUnit) ? 0 : perUnit, on, cutTime, coupons, snack });
   renderRgCard();
   _rgRerender();
@@ -23255,6 +23263,7 @@ function renderRgCard(){
   set('rgCoupons', Object.keys(f.coupons||{}).map(Number).sort((a,b)=>a-b).map(k => `${k}:${f.coupons[k]}`).join(', '));
   set('rgSnackFeePct', f.snack.pct); set('rgSnackPerUnit', f.snack.perUnit);
   set('rgSnackCoupons', Object.keys(f.snack.coupons||{}).map(Number).sort((a,b)=>a-b).map(k => `${k}:${f.snack.coupons[k]}`).join(', '));
+  set('rgSnackPrices', Object.keys(f.snack.prices||{}).map(Number).sort((a,b)=>a-b).map(k => `${k}:${f.snack.prices[k]}`).join(', '));
   const date = _rgDate();
   rgRecentEnsure(false);
   const rc = _rgRecent || {};
@@ -23298,7 +23307,8 @@ function renderRgCard(){
     </div>`;
     const body = list.map(r => {
       const st = _rgSettleOf(r);
-      const disc = st ? st.coupon : (Number(r.discount)||0) + _rgCouponOf(r);
+      const _fx = !st && (Number((_rgCfg(r).prices || {})[_rgUnitsPer(r.name)]) || 0);
+      const disc = st ? st.coupon : (_fx ? Math.max(0, (Number(r.amount)||0) - _fx * (Number(r.qty)||1)) : (Number(r.discount)||0) + _rgCouponOf(r));
       const payD = _rgKstDate(Date.parse(r.paid_at));
       const moved = payD !== d;
       const carried = moved && d === RG_FIRST_REPORT_DATE && payD < _rgAddDays(d, -1);
